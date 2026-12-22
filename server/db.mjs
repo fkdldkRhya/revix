@@ -115,7 +115,8 @@ CREATE TABLE IF NOT EXISTS images (
   id TEXT PRIMARY KEY,
   type TEXT NOT NULL,
   uploaded_by INTEGER NOT NULL REFERENCES users(id),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  seen_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY,
@@ -232,6 +233,9 @@ export function openDb(dataDir) {
     db.exec(`ALTER TABLE features ADD COLUMN image TEXT NOT NULL DEFAULT '';
       UPDATE features SET image = COALESCE((SELECT c.after_image FROM changes c
         WHERE c.feature_id = features.id AND c.after_image != '' AND c.kind != 'remove' ORDER BY c.id DESC LIMIT 1), '')`);
+  }
+  if (db.prepare("SELECT 1 FROM pragma_table_info('images')").get() && !db.prepare("SELECT 1 FROM pragma_table_info('images') WHERE name = 'seen_at'").get()) {
+    db.exec("ALTER TABLE images ADD COLUMN seen_at TEXT NOT NULL DEFAULT ''");
   }
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);

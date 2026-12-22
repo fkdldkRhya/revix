@@ -210,8 +210,9 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       const type = imageType(body);
       if (!type) throw new HttpError(415, 'PNG, JPEG, WebP 이미지만 올릴 수 있습니다');
       const id = createHash('sha256').update(body).digest('hex');
-      // 이미 있는 이미지를 다시 올리면 날짜를 새로 적어, 곧 등록될 이미지가 정리에 걸리지 않게 한다.
-      if (db.run('UPDATE images SET created_at = ? WHERE id = ?', now(), id).changes) return { id };
+      // 이미 있는 이미지를 다시 올리면 본 날짜를 새로 적어, 곧 등록될 이미지가 정리에 걸리지 않게 한다.
+      // 올린 날짜는 그대로 둔다. 남이 다시 올렸다고 처음 올린 사람의 하루 한도가 줄면 안 된다.
+      if (db.run('UPDATE images SET seen_at = ? WHERE id = ?', now(), id).changes) return { id };
       const { n } = db.get('SELECT COUNT(*) AS n FROM images WHERE uploaded_by = ? AND created_at > ?', user.id, new Date(Date.now() - DAY).toISOString());
       // 파일을 쓰는 동안 들어온 요청도 세도록, 쓰기 전에 먼저 자리를 잡는다.
       const pending = uploading.get(user.id) ?? 0;
@@ -352,7 +353,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     for (const row of db.all("SELECT image AS a FROM features WHERE image != ''")) collect(row.a);
     for (const row of db.all('SELECT features AS a FROM spec_revisions')) collect(row.a);
     for (const row of db.all('SELECT changes AS a FROM reports')) collect(row.a);
-    const old = db.all('SELECT id FROM images WHERE created_at < ?', new Date(Date.now() - DAY).toISOString()).filter(({ id }) => !used.has(id));
+    const old = db.all('SELECT id FROM images WHERE MAX(created_at, seen_at) < ?', new Date(Date.now() - DAY).toISOString()).filter(({ id }) => !used.has(id));
     // 쓰이는지 살핀 것과 같은 순간에 기록을 지운다. 그 뒤에 같은 이미지가 다시 올라왔으면 파일은 건드리지 않는다.
     for (const { id } of old) db.run('DELETE FROM images WHERE id = ?', id);
     for (const { id } of old) {

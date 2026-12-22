@@ -265,11 +265,13 @@ test('하루에 올릴 수 있는 이미지 수를 넘으면 막고, 쓰이지 �
   assert.equal((await call(lee, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('orphan')]))).status, 200);
 
   assert.equal(await server.sweepImages(), 0);
-  db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z'");
+  db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z', seen_at = ''");
   // 오래된 이미지도 다시 올리면 곧 쓰일 것으로 보고 남긴다.
   const kept = (await call(admin, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('kept')]))).body.id;
   db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?", kept);
-  await call(admin, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('kept')]));
+  await call(lee, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('kept')]));
+  // 남이 다시 올려도 처음 올린 사람의 하루 한도에는 세지 않는다.
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM images WHERE created_at > '2021'").n, 0);
   assert.equal(await server.sweepImages(), 601);
   assert.equal((await fetch(`${base}/api/images/${kept}`, { headers: { Authorization: `Bearer ${admin}` } })).status, 200);
   assert.equal((await call(lee, 'GET', `/api/images/${orphan}`)).status, 404);
