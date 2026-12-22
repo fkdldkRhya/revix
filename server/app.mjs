@@ -73,6 +73,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
   const secureCookie = publicUrl?.startsWith('https://') ? '; Secure' : '';
 
   const limiter = createLimiter();
+  const uploading = new Map();
 
   const sessionToken = (req) => {
     const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '');
@@ -209,13 +210,20 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       const type = imageType(body);
       if (!type) throw new HttpError(415, 'PNG, JPEG, WebP 이미지만 올릴 수 있습니다');
       const id = createHash('sha256').update(body).digest('hex');
-      if (!db.get('SELECT 1 FROM images WHERE id = ?', id)) {
-        const { n } = db.get('SELECT COUNT(*) AS n FROM images WHERE uploaded_by = ? AND created_at > ?', user.id, new Date(Date.now() - DAY).toISOString());
-        if (n >= IMAGES_PER_DAY) throw new HttpError(429, `하루에 올릴 수 있는 이미지(${IMAGES_PER_DAY}장)를 넘었습니다. 내일 다시 시도하거나 관리자에게 알리세요`);
+      // 이미 있는 이미지를 다시 올리면 날짜를 새로 적어, 곧 등록될 이미지가 정리에 걸리지 않게 한다.
+      if (db.run('UPDATE images SET created_at = ? WHERE id = ?', now(), id).changes) return { id };
+      const { n } = db.get('SELECT COUNT(*) AS n FROM images WHERE uploaded_by = ? AND created_at > ?', user.id, new Date(Date.now() - DAY).toISOString());
+      // 파일을 쓰는 동안 들어온 요청도 세도록, 쓰기 전에 먼저 자리를 잡는다.
+      const pending = uploading.get(user.id) ?? 0;
+      if (n + pending >= IMAGES_PER_DAY) throw new HttpError(429, `하루에 올릴 수 있는 이미지(${IMAGES_PER_DAY}장)를 넘었습니다. 내일 다시 시도하거나 관리자에게 알리세요`);
+      uploading.set(user.id, pending + 1);
+      try {
         const temp = join(images, `${id}.${randomBytes(4).toString('hex')}.tmp`);
         await writeFile(temp, body);
         await rename(temp, join(images, id));
         db.run('INSERT OR IGNORE INTO images (id, type, uploaded_by, created_at) VALUES (?, ?, ?, ?)', id, type, user.id, now());
+      } finally {
+        if (uploading.get(user.id) > 1) uploading.set(user.id, uploading.get(user.id) - 1); else uploading.delete(user.id);
       }
       return { id };
     }],
@@ -345,9 +353,12 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     for (const row of db.all('SELECT features AS a FROM spec_revisions')) collect(row.a);
     for (const row of db.all('SELECT changes AS a FROM reports')) collect(row.a);
     const old = db.all('SELECT id FROM images WHERE created_at < ?', new Date(Date.now() - DAY).toISOString()).filter(({ id }) => !used.has(id));
+    // 쓰이는지 살핀 것과 같은 순간에 기록을 지운다. 그 뒤에 같은 이미지가 다시 올라왔으면 파일은 건드리지 않는다.
+    for (const { id } of old) db.run('DELETE FROM images WHERE id = ?', id);
     for (const { id } of old) {
-      db.run('DELETE FROM images WHERE id = ?', id);
-      await rm(join(images, id), { force: true });
+      if (!db.get('SELECT 1 FROM images WHERE id = ?', id)) await rm(join(images, id), { force: true });
+      // 지우는 사이에 다시 올라왔다면 방금 지운 파일을 쓰게 되므로, 기록을 없애 다시 올리게 한다.
+      if (db.get('SELECT 1 FROM images WHERE id = ?', id) && !(await stat(join(images, id)).catch(() => null))) db.run('DELETE FROM images WHERE id = ?', id);
     }
     if (old.length) console.log(`[이미지 정리] 쓰이지 않는 이미지 ${old.length}개를 지웠습니다`);
     return old.length;

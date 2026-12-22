@@ -39,8 +39,9 @@ export function createBackup({ db, dataDir, dir = join(dataDir, 'backups'), keep
     return running;
   };
   const daily = () => {
-    if (list()[0]?.day === today()) return Promise.resolve();
-    return run().catch((error) => console.error('[자동 백업 실패]', error.message));
+    // 오늘 백업이 있는지를 돌려준다. 백업이 없는 날에는 지우는 일을 하지 않도록 부르는 쪽이 이 값을 본다.
+    if (list()[0]?.day === today()) return Promise.resolve(true);
+    return run().then(() => true, (error) => { console.error('[자동 백업 실패]', error.message); return false; });
   };
   return { run, daily, status: () => ({ dir, keep, lastError, backups: list() }) };
 }

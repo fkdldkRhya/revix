@@ -266,7 +266,12 @@ test('하루에 올릴 수 있는 이미지 수를 넘으면 막고, 쓰이지 �
 
   assert.equal(await server.sweepImages(), 0);
   db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z'");
+  // 오래된 이미지도 다시 올리면 곧 쓰일 것으로 보고 남긴다.
+  const kept = (await call(admin, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('kept')]))).body.id;
+  db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?", kept);
+  await call(admin, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('kept')]));
   assert.equal(await server.sweepImages(), 601);
+  assert.equal((await fetch(`${base}/api/images/${kept}`, { headers: { Authorization: `Bearer ${admin}` } })).status, 200);
   assert.equal((await call(lee, 'GET', `/api/images/${orphan}`)).status, 404);
   assert.equal((await fetch(`${base}/api/images/${image}`, { headers: { Authorization: `Bearer ${kim}` } })).status, 200);
 });

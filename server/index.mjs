@@ -76,7 +76,7 @@ server.listen(port, host, () => {
   사내망에서  ${lan.join('\n              ') || '(네트워크 주소를 찾지 못했습니다)'}
   데이터      ${dataDir}`);
   // 백업을 먼저 뜬 다음에 지워서, 지운 이미지도 그날 백업에는 남는다.
-  const hourly = () => backup.daily().then(() => server.sweepImages()).catch((error) => console.error('[이미지 정리 실패]', error.message));
+  const hourly = () => backup.daily().then((done) => (done ? server.sweepImages() : console.error('[이미지 정리 건너뜀] 오늘 백업이 없습니다'))).catch((error) => console.error('[이미지 정리 실패]', error.message));
   hourly();
   setInterval(hourly, 3600000).unref();
   if (needsSetup(db)) console.log(`\n처음 실행하셨습니다. 이 PC의 브라우저에서 http://localhost:${port} 을 열어 관리자 계정을 만드세요.`);
