@@ -1,0 +1,22 @@
+{
+  "name": "revix",
+  "version": "0.5.0",
+  "private": true,
+  "description": "사내 형상관리: 기능 명세서와 변경 이력을 화면 전/후 비교 문서로 모으는 수집 서버와 Claude 스킬",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
+    "reset-admin-password": "node --disable-warning=ExperimentalWarning server/index.mjs reset-admin-password",
+    "set-ai-key": "node --disable-warning=ExperimentalWarning server/index.mjs set-ai-key",
+    "fetch-browser": "node --disable-warning=ExperimentalWarning server/index.mjs fetch-browser",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs",
+    "service": "node --disable-warning=ExperimentalWarning server/service.mjs",
+    "pack-server": "sh launcher/pack.sh"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0"
+  }
+}

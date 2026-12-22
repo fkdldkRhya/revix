@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 330" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">
+  <g transform="translate(0 46)" >
+    <rect x="1" y="1" width="226" height="250" fill="#f8f8f9" stroke="#d3d4d9"/>
+    <path d="M1 36h226" stroke="#d3d4d9"/><text x="16" y="24" font-size="13" fill="#75777f">변경 전</text>
+    <g fill="#e6e6e9"><rect x="18" y="54" width="92" height="12"/><rect x="18" y="84" width="190" height="20"/><rect x="18" y="114" width="190" height="20"/><rect x="18" y="144" width="190" height="20"/><rect x="18" y="174" width="190" height="20"/></g>
+    <rect x="18" y="212" width="58" height="22" fill="#b4b6bd"/>
+  </g>
+  <g transform="translate(266 6)">
+    <rect x="1" y="1" width="250" height="284" fill="#fff" stroke="#c3c4ca"/>
+    <path d="M1 38h250" stroke="#e3e3e7"/><text x="16" y="25" font-size="13" font-weight="600" fill="#1d1e22">변경 후</text>
+    <rect x="18" y="60" width="92" height="12" fill="#cbccd2"/>
+    <rect x="172" y="54" width="60" height="24" fill="#1d1e22"/>
+    <rect x="167" y="49" width="70" height="34" fill="none" stroke="#ff5a36" stroke-width="2.5"/>
+    <g fill="#f0f0f2"><rect x="18" y="98" width="214" height="22"/><rect x="18" y="130" width="214" height="22"/><rect x="18" y="162" width="214" height="22"/><rect x="18" y="194" width="214" height="22"/><rect x="18" y="226" width="214" height="22"/></g>
+  </g>
+</svg>

@@ -1,0 +1,87 @@
+# 파일 형식
+
+## 변경 문서 (`draftFile`, submission.json)
+
+저장소, 커밋, 전체 파일 목록은 collect 결과에서 자동으로 채워지므로 쓰지 않는다.
+
+```json
+{
+  "version": "2026.12.22",
+  "spec": {
+    "baseRev": 3,
+    "note": "단가 수정 제한",
+    "upsert": [{ "code": "F-002", "rules": ["단가는 품목 관리에서 정한 값을 쓴다", "주문 화면에서는 단가를 고칠 수 없다"] }],
+    "remove": []
+  },
+  "changes": [
+    {
+      "feature": "F-002",
+      "title": "저장 버튼 고정과 단가 수정 제한",
+      "kind": "change",
+      "before": { "image": "before.png" },
+      "after": { "image": "after.png" },
+      "files": ["src/pages/order/**"],
+      "commits": ["a1b2c3d"],
+      "items": [
+        {
+          "title": "저장 버튼 위치",
+          "why": "품목이 많으면 저장 버튼이 화면 밖으로 밀려나, 저장하지 않고 나가는 일이 있었습니다.",
+          "what": "저장 버튼을 화면 위쪽에 고정했습니다.",
+          "effect": "스크롤하지 않고 언제든 저장할 수 있습니다.",
+          "devNote": "OrderForm 헤더에 sticky 적용",
+          "source": "developer",
+          "sourceNote": "김개발 답변: 영업팀 문의",
+          "specStatus": "match"
+        }
+      ]
+    }
+  ],
+  "excluded": [{ "files": ["README.md"], "reason": "개발 안내문만 수정" }]
+}
+```
+
+- `kind`: `new` 신규, `change` 변경, `fix` 잘못된 동작 수정, `remove` 삭제. `new`는 before를, `remove`는 after를 생략할 수 있다.
+- `before`/`after`: `image`(작업 폴더 기준 상대 경로 또는 절대 경로)가 원칙이다. 이미지가 없으면 `note`(그때의 동작)와 `noShot`(까닭)이 모두 필요하다.
+  - `noShot`: `none` 화면이 없는 기능 | `same` 화면은 그대로이고 동작만 바뀜 | `absent` 이때는 없는 화면 | `blocked` 화면을 찍지 못함(`noShotWhy` 필수). 고르는 기준은 SKILL.md 4번에 있다.
+  - 예: `"before": { "note": "표에 외주 전달사항이 없었습니다.", "noShot": "blocked", "noShotWhy": "표 부품의 사용 기간이 끝나 화면이 열리지 않음" }`
+- `items`: 배열 순서가 곧 번호다. 위치는 shot/mark가 만든 `<이미지>.json`에서 자동으로 채운다. 이미지가 있으면 각 번호는 전/후 중 한 곳에는 표시돼 있어야 한다.
+- `specStatus`: `match` | `updated` | `mismatch`. `updated`면 `spec`에 그 기능의 수정이 있어야 하고, `mismatch`면 `specNote`(무엇이 다른지)가 필요하다.
+- `source`: `developer` | `commit` | `spec` | `request`. `sourceNote`는 항상 필요하다.
+- `files`: `*`, `**`를 쓸 수 있다. `commits`: 짧은 해시 가능.
+- `spec`은 명세서가 바뀔 때만 넣는다.
+
+## 명세서 (`spec` 항목, `specFile`)
+
+보낸 것만 바뀐다. 전체 목록을 다시 보낼 필요가 없고, 빠뜨린 기능이 지워지지도 않는다.
+
+```json
+{
+  "baseRev": 0,
+  "note": "최초 작성",
+  "upsert": [
+    {
+      "tempId": "order-create",
+      "group": "주문 관리",
+      "name": "주문 등록",
+      "description": "거래처와 품목을 골라 새 주문을 만든다.",
+      "screen": "주문 관리 > 주문 등록",
+      "rules": ["거래처는 반드시 골라야 한다", "수량은 1 이상이어야 한다", "저장하면 주문 번호가 생긴다"],
+      "files": ["src/pages/order/OrderForm.jsx"],
+      "checked": "run"
+    }
+  ],
+  "remove": [],
+  "skipped": [{ "screen": "개발용 테스트 화면", "reason": "사용자 메뉴에 없음", "files": ["src/pages/Test.jsx"] }]
+}
+```
+
+- `baseRev`: `revix spec`이 알려준 `rev`. 명세서가 없으면 0.
+- `note`: 이 판에서 무엇이 달라졌는지 한 줄. 판 목록에 그대로 나온다. 항상 필요하다.
+- `files`, `checked`: 첫 명세서(`baseRev` 0)의 `specFile`에만 쓴다. 이 기능을 확인한 파일(`*`, `**` 가능)과, 화면을 열어 봤으면 `run`, 코드만 봤으면 `code`. 서버에 저장되지 않는다.
+- `skipped`: 첫 명세서(`baseRev` 0)의 `specFile`에만 쓴다. 훑어봤지만 넣지 않은 화면과 이유. 없으면 `[]`. 확인용이며 서버에 저장되지 않는다.
+- 새 기능은 `group`, `name`, `description`, `screen`, `rules`를 모두 채운다. 화면이 없는 기능은 `screen`에 "화면 없음"이라고 쓴다.
+- `description`과 `rules`는 "~한다"로 끝나는 문장으로 쓴다. 같은 대분류에 같은 이름의 기능은 둘 수 없다.
+- 새 기능은 `code` 없이 보낸다. 코드는 서버가 붙인다. 같은 문서의 `changes[].feature`에서는 `tempId`로 가리킨다.
+- 기존 기능은 `code`와 바꿀 필드만 보낸다. `rules`는 통째로 바뀌므로 남길 규칙도 함께 적는다.
+- `group`은 대분류다. 이미 있는 이름을 먼저 쓴다. 비슷한 이름이 늘면 트리가 흩어진다.
+- `description`과 `rules`도 비개발자가 읽는다. 확인할 수 있는 동작으로 쓴다. ("편리하게 등록한다"가 아니라 "저장하면 주문 번호가 생긴다")

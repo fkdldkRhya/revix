@@ -1,0 +1,314 @@
+// 제출 문서의 형식 규칙. 클라이언트(check/submit)와 서버가 같은 파일을 쓴다.
+// 통과한 값만 허용 목록 방식으로 새 객체에 담아 돌려주므로, 모르는 필드는 저장되지 않는다.
+
+export const KINDS = { new: '신규', change: '변경', fix: '수정', remove: '삭제' };
+export const SPEC_STATUS = { match: '명세 일치', updated: '명세 개정', mismatch: '명세와 다름' };
+// 이유를 어디서 확인했는지. '추측'은 일부러 두지 않는다. 근거가 없으면 개발자에게 물어야 한다.
+export const SOURCES = { developer: '개발자 답변', commit: '커밋 메시지', spec: '기능 명세서', request: '요청 문서' };
+
+// 화면 이미지가 없는 까닭. 그냥 비워 두면 빠뜨린 것인지 원래 없는 것인지 나중에 알 수 없다.
+export const NO_SHOT = { none: '화면이 없는 기능', same: '화면은 그대로이고 동작만 바뀜', absent: '이때는 없는 화면', blocked: '화면을 찍지 못함' };
+export const NO_SCREEN = '화면 없음';
+
+const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 500, rules: 50 };
+
+// "고객 요청으로 수정했습니다"처럼 길이는 되지만 왜인지 알 수 없는 답을 걸러낸다.
+// 흔한 빈말을 지우고 남는 글자가 거의 없으면 내용이 없는 것으로 본다.
+const FILLER = /그냥|단순|일부|기존|관련|수정|변경|개선|추가|삭제|요청|요구|반영|적용|처리|작업|버그|오류|에러|문제|기능|화면|고객사?|사용자|담당자|사항|필요|때문|위해서?|의해|따라|받아서?|받음|하였|했|합니다|습니다|입니다|이라서?|해서|하여|으로|에서|에게|되어|됐|됨|함|임|요|이|가|을|를|은|는|의|에|로|서|해|기|[\s.,!?~·\-_/()0-9]/g;
+
+export function isVague(text) {
+  return text.length < 10 || text.replace(FILLER, '').length < 4;
+}
+
+// 비개발자가 읽기 어려운 표현. 막지는 않고 check에서 경고로 보여준다.
+const JARGON = /\b\w*[a-z][A-Z]\w*|\b[a-z]+_[a-z_]+\b|\w+\(\)|[\w-]+\.(?:[jt]sx?|vue|java|py|css|html|xml|sql|php|cs)\b|\b(?:null|undefined|API|DB|SQL|DOM|CSS|JSON|props|state|hook|sticky|flex|timeout|validation)\b|컴포넌트|리팩토링|리팩터링|쿼리|렌더링|파라미터|엔드포인트|예외 ?처리|트랜잭션|스키마|인덱스|디버깅|하드코딩|모듈|콜백|비동기/g;
+
+export function findJargon(text) {
+  return [...new Set(text.match(JARGON) ?? [])];
+}
+
+class Checker {
+  errors = [];
+
+  fail(path, message) {
+    this.errors.push(`${path}: ${message}`);
+  }
+
+  text(path, value, { max = 200, required = false } = {}) {
+    if (value === undefined || value === null || value === '') {
+      if (required) this.fail(path, '값이 필요합니다');
+      return '';
+    }
+    if (typeof value !== 'string') {
+      this.fail(path, '문자열이어야 합니다');
+      return '';
+    }
+    const trimmed = value.trim();
+    if (required && !trimmed) this.fail(path, '값이 필요합니다');
+    if (trimmed.length > max) this.fail(path, `${max}자를 넘을 수 없습니다 (현재 ${trimmed.length}자)`);
+    return trimmed;
+  }
+
+  list(path, value, max) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) {
+      this.fail(path, '배열이어야 합니다');
+      return [];
+    }
+    if (value.length > max) {
+      this.fail(path, `${max}개를 넘을 수 없습니다 (현재 ${value.length}개)`);
+      return [];
+    }
+    return value;
+  }
+
+  object(path, value) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    this.fail(path, '객체여야 합니다');
+    return {};
+  }
+
+  oneOf(path, value, table) {
+    if (typeof value === 'string' && Object.hasOwn(table, value)) return value;
+    this.fail(path, `${Object.keys(table).join(' | ')} 중 하나여야 합니다`);
+    return Object.keys(table)[0];
+  }
+
+  // 이미지 안에서의 위치. 모두 이미지 크기 대비 백분율(0~100).
+  box(path, value) {
+    if (value === undefined || value === null) return null;
+    const source = this.object(path, value);
+    const box = {};
+    for (const key of ['x', 'y', 'w', 'h']) {
+      const n = source[key];
+      if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 100) {
+        this.fail(`${path}.${key}`, '0~100 사이 숫자(이미지 대비 %)여야 합니다');
+        return null;
+      }
+      box[key] = Math.round(n * 100) / 100;
+    }
+    return box;
+  }
+}
+
+// 명세서 양식. 누가 만들어도 같은 모양이 되고, 다음 변경과 한 줄씩 맞춰 볼 수 있어야 한다.
+const EMPTY_WORDS = /편리하게|편하게|효율적으로|적절히|적절한|원활하게|원활히|다양한|최적화/;
+function sentence(c, path, text) {
+  if (!text) return;
+  if (!/다\.?$/.test(text)) c.fail(path, `"~한다"로 끝나는 문장으로 쓰세요 ("${text}")`);
+  const word = EMPTY_WORDS.exec(text)?.[0];
+  if (word) c.fail(path, `"${word}"만으로는 맞는지 확인할 수 없습니다. 화면에서 볼 수 있는 동작으로 쓰세요 ("${text}")`);
+}
+
+function readSpecPatch(c, path, value) {
+  const source = c.object(path, value);
+  if (!Number.isInteger(source.baseRev) || source.baseRev < 0) {
+    c.fail(`${path}.baseRev`, '내려받은 명세서의 rev 숫자가 필요합니다 (명세서가 없으면 0)');
+  }
+  const upsert = c.list(`${path}.upsert`, source.upsert, LIMIT.features).map((raw, i) => {
+    const at = `${path}.upsert[${i}]`;
+    const f = c.object(at, raw);
+    const code = c.text(`${at}.code`, f.code, { max: 20 });
+    const isNew = !code;
+    const out = { code, tempId: c.text(`${at}.tempId`, f.tempId, { max: 40 }) };
+    // 기존 기능은 보낸 필드만 바뀐다. 보내지 않은 필드는 결과에 넣지 않는다.
+    if (isNew || f.group !== undefined) out.group = c.text(`${at}.group`, f.group, { max: 60, required: true });
+    if (isNew || f.name !== undefined) out.name = c.text(`${at}.name`, f.name, { max: 100, required: true });
+    if (isNew || f.description !== undefined) out.description = c.text(`${at}.description`, f.description, { max: 4000, required: true });
+    sentence(c, `${at}.description`, out.description);
+    if (isNew || f.screen !== undefined) {
+      out.screen = c.text(`${at}.screen`, f.screen, { max: 300 });
+      if (!out.screen) c.fail(`${at}.screen`, '메뉴를 따라가는 화면 위치가 필요합니다. 예: 주문 > 주문 등록. 화면이 없는 기능이면 "화면 없음"으로 적으세요');
+    }
+    if (isNew || f.rules !== undefined) {
+      out.rules = c.list(`${at}.rules`, f.rules, LIMIT.rules)
+        .map((rule, r) => c.text(`${at}.rules[${r}]`, rule, { max: 500, required: true }));
+      if (!out.rules.length) c.fail(`${at}.rules`, '규칙이 하나 이상 필요합니다. 필수 입력, 제한, 저장한 뒤의 동작처럼 확인할 수 있는 것을 적으세요');
+      out.rules.forEach((rule, r) => sentence(c, `${at}.rules[${r}]`, rule));
+      if (new Set(out.rules).size !== out.rules.length) c.fail(`${at}.rules`, '같은 규칙이 두 번 있습니다');
+    }
+    return out;
+  });
+  const titles = upsert.filter((f) => f.group && f.name).map((f) => `${f.group} > ${f.name}`);
+  for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) c.fail(`${path}.upsert`, `같은 기능이 두 번 있습니다: ${title}`);
+  const tempIds = upsert.map((f) => f.tempId).filter(Boolean);
+  if (new Set(tempIds).size !== tempIds.length) c.fail(`${path}.upsert`, 'tempId가 중복됩니다');
+  return {
+    baseRev: source.baseRev,
+    note: c.text(`${path}.note`, source.note, { max: 500, required: true }),
+    upsert,
+    remove: c.list(`${path}.remove`, source.remove, LIMIT.features)
+      .map((code, i) => c.text(`${path}.remove[${i}]`, code, { max: 20, required: true })),
+  };
+}
+
+function readSide(c, path, value) {
+  if (value === undefined || value === null) return { image: '', note: '', noShot: '', noShotWhy: '' };
+  const source = c.object(path, value);
+  const side = {
+    image: c.text(`${path}.image`, source.image, { max: 1000 }),
+    note: c.text(`${path}.note`, source.note, { max: 2000 }),
+    noShot: '',
+    noShotWhy: '',
+  };
+  if (side.image) return side;
+  if (!side.note) { c.fail(`${path}.note`, '화면 이미지가 없으면 그때 어떻게 동작했는지 글로 적어야 합니다'); return side; }
+  if (!Object.hasOwn(NO_SHOT, source.noShot ?? '')) {
+    c.fail(`${path}.noShot`, `이미지가 없는 까닭이 필요합니다: ${Object.entries(NO_SHOT).map(([k, v]) => `${k}(${v})`).join(', ')}`);
+    return side;
+  }
+  side.noShot = source.noShot;
+  side.noShotWhy = c.text(`${path}.noShotWhy`, source.noShotWhy, { max: 500 });
+  if (side.noShot === 'blocked' && side.noShotWhy.length < 10) c.fail(`${path}.noShotWhy`, '무엇 때문에 찍지 못했는지 적으세요. 예: 표 부품의 사용 기간이 끝나 화면이 열리지 않음');
+  return side;
+}
+
+function readChange(c, path, raw) {
+  const source = c.object(path, raw);
+  const change = {
+    feature: c.text(`${path}.feature`, source.feature, { max: 40, required: true }),
+    title: c.text(`${path}.title`, source.title, { max: 120, required: true }),
+    kind: c.oneOf(`${path}.kind`, source.kind, KINDS),
+    before: readSide(c, `${path}.before`, source.before),
+    after: readSide(c, `${path}.after`, source.after),
+    files: c.list(`${path}.files`, source.files, LIMIT.files)
+      .map((f, i) => c.text(`${path}.files[${i}]`, f, { max: 1000, required: true })),
+    commits: c.list(`${path}.commits`, source.commits, LIMIT.commits)
+      .map((s, i) => c.text(`${path}.commits[${i}]`, s, { max: 64, required: true })),
+    items: c.list(`${path}.items`, source.items, LIMIT.items).map((rawItem, i) => {
+      const at = `${path}.items[${i}]`;
+      const item = c.object(at, rawItem);
+      return {
+        title: c.text(`${at}.title`, item.title, { max: 120, required: true }),
+        why: c.text(`${at}.why`, item.why, { max: 1000, required: true }),
+        what: c.text(`${at}.what`, item.what, { max: 1000, required: true }),
+        effect: c.text(`${at}.effect`, item.effect, { max: 1000, required: true }),
+        devNote: c.text(`${at}.devNote`, item.devNote, { max: 2000 }),
+        source: c.oneOf(`${at}.source`, item.source, SOURCES),
+        sourceNote: c.text(`${at}.sourceNote`, item.sourceNote, { max: 500, required: true }),
+        specStatus: c.oneOf(`${at}.specStatus`, item.specStatus, SPEC_STATUS),
+        specNote: c.text(`${at}.specNote`, item.specNote, { max: 500 }),
+        before: c.box(`${at}.before`, item.before),
+        after: c.box(`${at}.after`, item.after),
+      };
+    }),
+  };
+
+  if (!change.items.length) c.fail(`${path}.items`, '변경 항목이 하나 이상 필요합니다');
+  if (change.kind !== 'new' && !change.before.image && !change.before.note) {
+    c.fail(`${path}.before`, '변경 전 화면(image)이나 설명(note)이 필요합니다. 신규 기능이면 kind를 new로 하세요');
+  }
+  if (change.kind !== 'remove' && !change.after.image && !change.after.note) {
+    c.fail(`${path}.after`, '변경 후 화면(image)이나 설명(note)이 필요합니다. 삭제된 기능이면 kind를 remove로 하세요');
+  }
+  for (const [which, other] of [['before', 'after'], ['after', 'before']]) {
+    if (change[which].noShot === 'same' && change[other].image) c.fail(`${path}.${which}.noShot`, '한쪽 화면만 있습니다. 화면이 그대로라면(same) 양쪽 모두 글로 적고, 찍지 못했다면 blocked로 하세요');
+  }
+  change.items.forEach((item, i) => {
+    const at = `${path}.items[${i}]`;
+    if (item.before && !change.before.image) c.fail(`${at}.before`, '변경 전 이미지가 없는데 위치가 지정됐습니다');
+    if (item.after && !change.after.image) c.fail(`${at}.after`, '변경 후 이미지가 없는데 위치가 지정됐습니다');
+    if ((change.before.image || change.after.image) && !item.before && !item.after) {
+      c.fail(at, `${i + 1}번의 위치가 어느 화면에도 없습니다. shot의 --mark ${i + 1}=... 로 표시하거나 before/after 좌표를 넣으세요`);
+    }
+    if (item.why && isVague(item.why)) {
+      c.fail(`${at}.why`, `왜 바꿨는지 알 수 없는 답입니다 ("${item.why}"). 누가 어떤 불편을 겪었는지 개발자에게 다시 물어보세요`);
+    }
+    if (item.specStatus === 'mismatch' && !item.specNote) {
+      c.fail(`${at}.specNote`, '명세와 다르다면 무엇이 다른지 적어야 합니다');
+    }
+  });
+  return change;
+}
+
+export function validateSpecPatch(raw) {
+  const c = new Checker();
+  const value = readSpecPatch(c, 'spec', raw);
+  if (!c.errors.length && !value.upsert.length && !value.remove.length) c.fail('spec', '추가/수정/삭제할 기능이 없습니다');
+  return { errors: c.errors, value };
+}
+
+export function validateSubmission(raw) {
+  const c = new Checker();
+  const source = c.object('문서', raw);
+  const repo = c.object('repo', source.repo ?? {});
+
+  const value = {
+    version: c.text('version', source.version, { max: 60 }),
+    spec: source.spec ? readSpecPatch(c, 'spec', source.spec) : null,
+    changes: c.list('changes', source.changes, LIMIT.changes).map((ch, i) => readChange(c, `changes[${i}]`, ch)),
+    excluded: c.list('excluded', source.excluded, 500).map((rawEx, i) => {
+      const ex = c.object(`excluded[${i}]`, rawEx);
+      return {
+        files: c.list(`excluded[${i}].files`, ex.files, LIMIT.files)
+          .map((f, j) => c.text(`excluded[${i}].files[${j}]`, f, { max: 1000, required: true })),
+        reason: c.text(`excluded[${i}].reason`, ex.reason, { max: 500, required: true }),
+      };
+    }),
+    repo: {
+      remote: c.text('repo.remote', repo.remote, { max: 500 }),
+      branch: c.text('repo.branch', repo.branch, { max: 250 }),
+      from: c.text('repo.from', repo.from, { max: 64 }),
+      to: c.text('repo.to', repo.to, { max: 64 }),
+      files: c.list('repo.files', repo.files, LIMIT.files)
+        .map((f, i) => c.text(`repo.files[${i}]`, f, { max: 1000, required: true })),
+      commits: c.list('repo.commits', repo.commits, LIMIT.commits).map((rawCommit, i) => {
+        const commit = c.object(`repo.commits[${i}]`, rawCommit);
+        return {
+          sha: c.text(`repo.commits[${i}].sha`, commit.sha, { max: 64, required: true }),
+          subject: c.text(`repo.commits[${i}].subject`, commit.subject, { max: 1000 }),
+          author: c.text(`repo.commits[${i}].author`, commit.author, { max: 100 }),
+          date: c.text(`repo.commits[${i}].date`, commit.date, { max: 40 }),
+        };
+      }),
+      working: Object.fromEntries(Object.entries(c.object('repo.working', repo.working ?? {}))
+        .slice(0, LIMIT.files)
+        .map(([file, blob]) => [file.slice(0, 1000), c.text(`repo.working[${file}]`, blob, { max: 64 })])),
+    },
+  };
+
+  const hasContent = value.changes.length || value.excluded.length;
+  if (hasContent && !value.version) c.fail('version', '버전이 필요합니다');
+  if (!hasContent && !value.spec && !value.repo.to) c.fail('문서', '등록할 내용이 없습니다');
+
+  // '명세 개정'이라고 적었으면 실제로 그 기능의 명세가 이번 문서에서 바뀌어야 한다.
+  const touched = new Set([
+    ...(value.spec?.upsert ?? []).flatMap((f) => [f.code, f.tempId]),
+    ...(value.spec?.remove ?? []),
+  ].filter(Boolean));
+  value.changes.forEach((change, i) => {
+    if (change.items.some((item) => item.specStatus === 'updated') && !touched.has(change.feature)) {
+      c.fail(`changes[${i}]`, `명세 개정(updated)으로 표시했지만 spec에 ${change.feature}의 수정 내용이 없습니다`);
+    }
+  });
+
+  // 핵심 규칙: 바뀐 파일은 하나도 빠짐없이 기능에 연결되거나, 이유와 함께 제외되어야 한다.
+  const covered = new Set([
+    ...value.changes.flatMap((ch) => ch.files),
+    ...value.excluded.flatMap((ex) => ex.files),
+  ]);
+  const uncovered = value.repo.files.filter((file) => !covered.has(file));
+  if (uncovered.length) {
+    const shown = uncovered.slice(0, 30).map((file) => `\n    - ${file}`).join('');
+    const more = uncovered.length > 30 ? `\n    … 외 ${uncovered.length - 30}개` : '';
+    c.fail('대조 누락', `기능에 연결되지도, 제외 사유가 적히지도 않은 파일이 ${uncovered.length}개 있습니다${shown}${more}`);
+  }
+  return { errors: c.errors, value };
+}
+
+// git 원격 주소를 표기 방식(ssh/https, 계정, 포트, .git)과 무관하게 비교할 수 있는 형태로 바꾼다.
+// https 주소에 섞인 토큰이 서버로 올라가지 않게 하는 역할도 겸한다.
+export function normalizeRemote(url) {
+  if (typeof url !== 'string' || !url.trim()) return '';
+  let s = url.trim();
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.+)$/.exec(s);
+  if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !/^[a-z]:[\\/]/i.test(s)) {
+    s = `${scp[1]}/${scp[2]}`;
+  } else {
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const slash = s.indexOf('/');
+    const host = (slash < 0 ? s : s.slice(0, slash)).replace(/^.*@/, '').replace(/:\d+$/, '');
+    s = host + (slash < 0 ? '' : s.slice(slash));
+  }
+  return s.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').replace(/\.git$/i, '').toLowerCase();
+}
