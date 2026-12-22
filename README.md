@@ -96,4 +96,6 @@ npm test
 
 ## 라이선스
 
+Copyright 2026 fkdldkRhya
+
 [Apache License 2.0](LICENSE)을 따릅니다. 함께 들어 있는 Pretendard 글꼴은 [SIL Open Font License](server/public/fonts/LICENSE.txt)를 따릅니다.
