@@ -12,7 +12,7 @@ const MAX_TOKENS = 16000;
 const MAX_INPUT = 200000;
 const ASK_INPUT = 40000;
 const DEFAULTS = { on: false, limit: 30 };
-const PURPOSES = { report: '보고서 요약', ask: '질문으로 찾기', diff: '명세서 비교 요약' };
+const PURPOSES = { report: '보고서 요약', ask: '질문 검색', diff: '명세서 비교 요약' };
 
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['sentences'],
@@ -56,7 +56,7 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
     // AI를 쓰지 않으면 설치하지 않아도 서버가 돌아가야 해서, 쓸 때만 불러온다.
     try { sdk = (await import('@anthropic-ai/sdk')).default; } catch (error) {
       if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
-      throw new HttpError(503, 'AI 연결에 필요한 파일이 없습니다. 서버 PC의 revix 폴더에서 npm install을 실행하세요');
+      throw new HttpError(503, 'AI 기능에 필요한 패키지가 설치되지 않았습니다. 서버 PC의 revix 폴더에서 npm install을 실행하세요');
     }
     const apiKey = await savedKey();
     return { sdk, client: new sdk({ timeout: 120000, maxRetries: 1, ...(apiKey && { apiKey }), ...options }) };
@@ -66,11 +66,11 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
   function explain(sdk, error) {
     if (error instanceof HttpError) return error;
     console.error('[AI 오류]', error.status ?? '', error.message);
-    if (error instanceof sdk.AuthenticationError || error instanceof sdk.PermissionDeniedError) return new HttpError(503, 'AI 접속 키가 맞지 않거나 권한이 없습니다. 관리자에게 알려 주세요');
-    if (error instanceof sdk.RateLimitError) return new HttpError(503, 'AI 사용량이 몰렸습니다. 잠시 뒤에 다시 시도하세요');
-    if (error instanceof sdk.APIConnectionError) return new HttpError(503, 'AI 서비스에 연결하지 못했습니다. 서버 PC의 인터넷 연결을 확인하세요');
-    if (error instanceof sdk.APIError) return new HttpError(502, 'AI 서비스가 요청을 처리하지 못했습니다. 잠시 뒤에 다시 시도하세요');
-    return new HttpError(503, 'AI를 부르지 못했습니다. 접속 키가 저장돼 있는지 관리자에게 확인하세요');
+    if (error instanceof sdk.AuthenticationError || error instanceof sdk.PermissionDeniedError) return new HttpError(503, 'AI API 키가 올바르지 않거나 권한이 없습니다. 관리자에게 문의하세요');
+    if (error instanceof sdk.RateLimitError) return new HttpError(503, 'AI 요청이 일시적으로 많습니다. 잠시 후 다시 시도하세요');
+    if (error instanceof sdk.APIConnectionError) return new HttpError(503, 'AI 서비스에 연결할 수 없습니다. 서버 PC의 인터넷 연결을 확인하세요');
+    if (error instanceof sdk.APIError) return new HttpError(502, 'AI 서비스에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요');
+    return new HttpError(503, 'AI 호출에 실패했습니다. API 키가 정상적으로 등록되어 있는지 관리자에게 확인하세요');
   }
 
   function costOf(message) {
@@ -94,18 +94,18 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
 
   function guard() {
     const { on } = settings();
-    if (!on) throw new HttpError(403, 'AI 기능이 꺼져 있습니다. 관리자가 켤 수 있습니다');
+    if (!on) throw new HttpError(403, 'AI 기능이 비활성화되어 있습니다. 관리자 설정에서 활성화할 수 있습니다');
   }
 
   async function write(user, purpose, prompt, materials, { question, effort = 'low' } = {}) {
     guard();
     const block = (tag, text) => `<${tag}>\n${text.replaceAll('<', '\\u003c')}\n</${tag}>`;
     const content = hideNames([block('자료', JSON.stringify(materials)), question && block('질문', JSON.stringify(question))].filter(Boolean).join('\n\n'));
-    if (content.length > MAX_INPUT) throw new HttpError(400, 'AI에 한 번에 보내기에는 내용이 너무 많습니다. 기간이나 프로젝트를 나눠 주세요');
-    if (busy.has(user.id)) throw new HttpError(429, '앞서 요청한 답을 쓰고 있습니다. 끝난 뒤에 다시 시도하세요');
+    if (content.length > MAX_INPUT) throw new HttpError(400, '한 번에 처리할 수 있는 분량을 초과했습니다. 기간이나 프로젝트를 나누어 시도하세요');
+    if (busy.has(user.id)) throw new HttpError(429, '이전 요청을 처리 중입니다. 완료된 후 다시 시도하세요');
     // 동시에 여러 명이 써도 한도를 넘지 않도록, 가장 많이 나올 때의 비용을 먼저 잡아 둔다. 한글 한 글자는 넉넉히 두 토큰으로 본다.
     const most = ((content.length * 2 + 2000) * DEAR.input + MAX_TOKENS * DEAR.output) / 1e6;
-    if (spent() + reserved + most > settings().limit) throw new HttpError(429, '이번 달 AI 사용 한도에 닿았습니다. 관리자가 한도를 바꿀 수 있습니다');
+    if (spent() + reserved + most > settings().limit) throw new HttpError(429, '이번 달 AI 사용 한도에 도달했습니다. 관리자 설정에서 한도를 조정할 수 있습니다');
     busy.add(user.id);
     reserved += most;
     let sdk;
@@ -119,8 +119,8 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
       });
       const { input, output, cost } = costOf(message);
       db.run('INSERT INTO ai_usage (user_id, purpose, model, input, output, cost, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', user.id, purpose, message.model, input, output, cost, now());
-      if (message.stop_reason === 'refusal') throw new HttpError(422, 'AI가 이 내용은 다루지 않겠다고 답했습니다. 직접 작성해 주세요');
-      if (message.stop_reason === 'max_tokens') throw new HttpError(502, 'AI의 답이 너무 길어 중간에 끊겼습니다. 범위를 줄여 다시 시도하세요');
+      if (message.stop_reason === 'refusal') throw new HttpError(422, 'AI가 해당 내용의 처리를 거절했습니다. 직접 작성해 주세요');
+      if (message.stop_reason === 'max_tokens') throw new HttpError(502, 'AI 응답이 너무 길어 중단되었습니다. 범위를 줄여 다시 시도하세요');
       return sentencesOf(message.content, new Set(materials.map((m) => m.ref)));
     } catch (error) {
       if (!sdk) throw error;
@@ -138,7 +138,7 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
     for (const candidate of [text(content), text(content.slice(content.findLastIndex((b) => b.type === 'fallback') + 1))]) {
       try { answer = JSON.parse(candidate); break; } catch { /* 다음 후보를 본다 */ }
     }
-    if (!Array.isArray(answer?.sentences)) throw new HttpError(502, 'AI의 답을 읽지 못했습니다. 다시 시도하세요');
+    if (!Array.isArray(answer?.sentences)) throw new HttpError(502, 'AI 응답을 처리하지 못했습니다. 다시 시도하세요');
     return answer.sentences.filter((s) => typeof s?.text === 'string' && s.text.trim() && Array.isArray(s.refs))
       .map((s) => ({ text: s.text.trim(), refs: [...new Set(s.refs)].filter((r) => refs.has(r)) })).filter((s) => s.refs.length);
   }
@@ -158,7 +158,7 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
       const before = settings();
       const next = { on: body.on ?? before.on, limit: body.limit ?? before.limit };
       if (typeof next.on !== 'boolean') throw new HttpError(400, 'AI 사용 여부가 올바르지 않습니다');
-      if (typeof next.limit !== 'number' || !(next.limit >= 1 && next.limit <= 1000)) throw new HttpError(400, '월 한도는 1달러에서 1000달러 사이로 정하세요');
+      if (typeof next.limit !== 'number' || !(next.limit >= 1 && next.limit <= 1000)) throw new HttpError(400, '월 사용 한도는 1달러에서 1000달러 사이로 설정하세요');
       const ids = body.excluded === undefined ? excluded() : body.excluded;
       if (!Array.isArray(ids) || ids.length > 5000 || !ids.every(Number.isInteger)) throw new HttpError(400, '프로젝트 목록이 올바르지 않습니다');
       return db.transaction(() => {
@@ -166,7 +166,7 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
         db.run("INSERT INTO settings (key, value) VALUES ('ai', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
         db.run('DELETE FROM ai_excluded');
         for (const id of new Set(ids)) db.run('INSERT INTO ai_excluded (project_id) VALUES (?)', id);
-        helpers.log(user, 'AI 설정 변경', `${next.on ? '켬' : '끔'}, 월 한도 $${next.limit}, 제외한 프로젝트 ${new Set(ids).size}개`);
+        helpers.log(user, 'AI 설정 변경', `${next.on ? '사용' : '중지'}, 월 한도 $${next.limit}, 제외 프로젝트 ${new Set(ids).size}개`);
         return { ok: true };
       });
     },
@@ -181,16 +181,16 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
     async reportSummary(user, id) {
       guard();
       const report = manage.report(user, id);
-      if (!report.canEdit) throw new HttpError(403, '작성자와 관리자만 고칠 수 있습니다');
-      if (report.final) throw new HttpError(409, '확정한 보고서입니다. 확정을 취소한 뒤 고치세요');
+      if (!report.canEdit) throw new HttpError(403, '작성자와 관리자만 수정할 수 있습니다');
+      if (report.final) throw new HttpError(409, '확정된 보고서입니다. 확정을 취소한 후 수정하세요');
       const off = new Set(excluded());
       const chosen = report.changes.filter((c) => !report.excluded.includes(c.id));
       const changes = chosen.filter((c) => !off.has(c.projectId));
-      if (!changes.length) throw new HttpError(400, chosen.length ? '이 보고서의 프로젝트는 AI를 쓰지 않기로 되어 있습니다' : '보고서에 넣을 이력을 하나 이상 남기세요');
+      if (!changes.length) throw new HttpError(400, chosen.length ? '이 보고서에 포함된 프로젝트는 AI 사용이 제외되어 있습니다' : '보고서에 포함할 이력을 1건 이상 선택하세요');
       const sentences = await write(user, 'report', report.audience, changes.map((c) => ({
         ref: `C${c.id}`, 프로젝트: c.project, 기능: `${c.group} > ${c.feature}`, 제목: c.title, '변경 전': c.before.note, '변경 후': c.after.note, 내용: itemsOf(c.items),
       })), { effort: 'medium' });
-      if (!sentences.length) throw new HttpError(422, 'AI가 근거를 댈 수 있는 요약을 쓰지 못했습니다. 직접 작성해 주세요');
+      if (!sentences.length) throw new HttpError(422, '근거를 확인할 수 있는 요약을 생성하지 못했습니다. 직접 작성해 주세요');
       return { sentences: sentences.map((s) => ({ text: s.text, sources: s.refs.map((r) => { const c = changes.find((x) => `C${x.id}` === r); return { projectId: c.projectId, changeId: c.id, title: c.title }; }) })),
         skipped: [...new Set(chosen.filter((c) => off.has(c.projectId)).map((c) => c.project))] };
     },
@@ -233,15 +233,15 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
       const saved = this.savedDiff(id, from, to);
       if (saved) return { sentences: saved };
       guard();
-      if (excluded().includes(id)) throw new HttpError(403, '이 프로젝트는 AI를 쓰지 않기로 되어 있습니다');
+      if (excluded().includes(id)) throw new HttpError(403, '이 프로젝트는 AI 사용이 제외되어 있습니다');
       const d = manage.specDiff(id, from, to);
       const whole = (kind) => (f) => ({ ref: f.code, 구분: kind, 기능: `${f.group} > ${f.name}`, 설명: f.description, 규칙: f.rules });
       const materials = [...d.added.map(whole('추가된 기능')), ...d.removed.map(whole('삭제된 기능')),
         ...d.changed.map((f) => ({ ref: f.code, 구분: '바뀐 기능', 기능: `${f.group} > ${f.name}`, 바뀐칸: f.fields.map((x) => ({ 칸: x.label, 전: x.before, 후: x.after })), '추가된 규칙': f.rulesAdded, '빠진 규칙': f.rulesRemoved }))];
-      if (!materials.length) throw new HttpError(400, '두 판의 내용이 같습니다');
+      if (!materials.length) throw new HttpError(400, '두 판 사이에 변경된 내용이 없습니다');
       const names = new Map([...d.added, ...d.removed, ...d.changed].map((f) => [f.code, f.name]));
       const sentences = (await write(user, 'diff', 'diff', materials)).map((s) => ({ text: s.text, sources: s.refs.map((code) => ({ projectId: id, feature: code, title: names.get(code) })) }));
-      if (!sentences.length) throw new HttpError(422, 'AI가 근거를 댈 수 있는 요약을 쓰지 못했습니다');
+      if (!sentences.length) throw new HttpError(422, '근거를 확인할 수 있는 요약을 생성하지 못했습니다');
       // 등록된 판은 바뀌지 않으므로 한 번 만든 요약을 계속 쓴다.
       db.run('INSERT OR REPLACE INTO ai_diffs (project_id, from_rev, to_rev, sentences, created_at) VALUES (?, ?, ?, ?, ?)', id, from, to, JSON.stringify(sentences), now());
       return { sentences };

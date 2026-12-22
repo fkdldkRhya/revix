@@ -3,8 +3,8 @@ import { now } from './db.mjs';
 import { HttpError, optionalText, requireText } from './store.mjs';
 import { buildXlsx } from './xlsx.mjs';
 
-export const REVIEWS = { open: '확인 필요', spec: '명세서를 고침', code: '코드를 고침', accept: '그대로 두기' };
-const FIELDS = { group: '대분류', name: '이름', description: '설명', screen: '화면 위치' };
+export const REVIEWS = { open: '확인 필요', spec: '명세서 수정', code: '코드 수정', accept: '현재 상태 유지' };
+const FIELDS = { group: '대분류', name: '이름', description: '기능 설명', screen: '화면 위치' };
 
 const like = (word) => `%${word.replace(/[\\%_]/g, '\\$&')}%`;
 
@@ -19,7 +19,7 @@ const localDay = (iso) => { const d = new Date(iso); return `${d.getFullYear()}.
 export function createManage(db, { project, writableProject, isMember, log, setMembers }) {
   function changeRow(id) {
     const row = db.get('SELECT id, project_id AS projectId, title, mismatches FROM changes WHERE id = ?', id);
-    if (!row) throw new HttpError(404, '이력을 찾을 수 없습니다. 삭제됐을 수 있습니다');
+    if (!row) throw new HttpError(404, '이력을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다');
     return row;
   }
 
@@ -31,7 +31,7 @@ export function createManage(db, { project, writableProject, isMember, log, setM
   const canEditReport = (user, row) => user.role === 'admin' || row.author_id === user.id;
   function editableReport(user, id) {
     const row = reportRow(id);
-    if (!canEditReport(user, row)) throw new HttpError(403, '작성자와 관리자만 고칠 수 있습니다');
+    if (!canEditReport(user, row)) throw new HttpError(403, '작성자와 관리자만 수정할 수 있습니다');
     return row;
   }
   const publicReport = (user, row) => ({
@@ -71,14 +71,14 @@ export function createManage(db, { project, writableProject, isMember, log, setM
     review(user, id, body) {
       const change = changeRow(id);
       writableProject(user, change.projectId);
-      if (!change.mismatches) throw new HttpError(400, '명세서와 다른 점이 없는 이력입니다');
-      if (!Object.hasOwn(REVIEWS, body.status)) throw new HttpError(400, '처리 방법을 고르세요');
-      const note = body.status === 'accept' ? requireText(body.note, '그대로 두는 이유', 500) : optionalText(body.note, '메모', 500);
+      if (!change.mismatches) throw new HttpError(400, '명세 불일치 항목이 없는 이력입니다');
+      if (!Object.hasOwn(REVIEWS, body.status)) throw new HttpError(400, '처리 방법을 선택하세요');
+      const note = body.status === 'accept' ? requireText(body.note, '현재 상태 유지 사유', 500) : optionalText(body.note, '메모', 500);
       return db.transaction(() => {
         db.run(`INSERT INTO mismatch_reviews (change_id, status, note, user_id, updated_at) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT (change_id) DO UPDATE SET status = excluded.status, note = excluded.note, user_id = excluded.user_id, updated_at = excluded.updated_at`,
         id, body.status, note, user.id, now());
-        log(user, '명세 차이 처리', `${change.title}: ${REVIEWS[body.status]}${note && ` (${note})`}`, change.projectId);
+        log(user, '명세 불일치 처리', `${change.title}: ${REVIEWS[body.status]}${note && ` (${note})`}`, change.projectId);
         return { ok: true };
       });
     },
@@ -108,7 +108,7 @@ export function createManage(db, { project, writableProject, isMember, log, setM
     deleteComment(user, id) {
       const row = db.get('SELECT m.user_id, c.title, c.project_id FROM comments m JOIN changes c ON c.id = m.change_id WHERE m.id = ?', id);
       if (!row) throw new HttpError(404, '댓글을 찾을 수 없습니다');
-      if (user.role !== 'admin' && row.user_id !== user.id) throw new HttpError(403, '본인이 쓴 댓글만 지울 수 있습니다');
+      if (user.role !== 'admin' && row.user_id !== user.id) throw new HttpError(403, '본인이 작성한 댓글만 삭제할 수 있습니다');
       return db.transaction(() => {
         db.run('DELETE FROM comments WHERE id = ?', id);
         log(user, '댓글 삭제', row.title, row.project_id);
@@ -125,14 +125,14 @@ export function createManage(db, { project, writableProject, isMember, log, setM
     handover(user, body) {
       const person = (id) => {
         const row = Number.isInteger(id) && db.get('SELECT id, name, active FROM users WHERE id = ?', id);
-        if (!row) throw new HttpError(400, '사용자를 고르세요');
+        if (!row) throw new HttpError(400, '사용자를 선택하세요');
         return row;
       };
       const from = person(body.fromId);
       const to = person(body.toId);
-      if (from.id === to.id) throw new HttpError(400, '다른 사람에게 넘겨야 합니다');
+      if (from.id === to.id) throw new HttpError(400, '현재 담당자가 아닌 다른 사용자를 선택하세요');
       if (!to.active) throw new HttpError(400, `${to.name}님은 사용이 중지된 계정입니다`);
-      if (!Array.isArray(body.projectIds) || !body.projectIds.length || body.projectIds.length > 5000) throw new HttpError(400, '넘길 프로젝트를 고르세요');
+      if (!Array.isArray(body.projectIds) || !body.projectIds.length || body.projectIds.length > 5000) throw new HttpError(400, '인수인계할 프로젝트를 선택하세요');
       return db.transaction(() => {
         const ids = [...new Set(body.projectIds)];
         for (const id of ids) {
@@ -183,7 +183,7 @@ export function createManage(db, { project, writableProject, isMember, log, setM
     specDiff(id, from, to) {
       const read = (rev) => {
         const row = db.get('SELECT features FROM spec_revisions WHERE project_id = ? AND rev = ?', id, rev);
-        if (!row) throw new HttpError(404, '없는 명세서 판입니다');
+        if (!row) throw new HttpError(404, '해당 명세서 판을 찾을 수 없습니다');
         return new Map(JSON.parse(row.features).map((f) => [f.code, f]));
       };
       project(id);
@@ -208,21 +208,21 @@ export function createManage(db, { project, writableProject, isMember, log, setM
       const title = requireText(body.title, '제목', 120);
       const audience = body.audience === 'internal' ? 'internal' : 'customer';
       const from = readDay(body.from, '시작');
-      const until = readDay(body.to, '끝');
-      if (until < from) throw new HttpError(400, '끝 날짜가 시작 날짜보다 빠릅니다');
+      const until = readDay(body.to, '종료');
+      if (until < from) throw new HttpError(400, '종료일이 시작일보다 빠릅니다');
       until.setDate(until.getDate() + 1);
-      if (!Array.isArray(body.projectIds) || !body.projectIds.length || body.projectIds.length > 200) throw new HttpError(400, '프로젝트를 하나 이상 고르세요');
+      if (!Array.isArray(body.projectIds) || !body.projectIds.length || body.projectIds.length > 200) throw new HttpError(400, '프로젝트를 1개 이상 선택하세요');
       const projects = [...new Set(body.projectIds)].map((id) => {
         if (!Number.isInteger(id)) throw new HttpError(400, '프로젝트 목록이 올바르지 않습니다');
         return { id, name: writableProject(user, id).name };
       });
       const changes = collectChanges(projects.map((p) => p.id), from.toISOString(), until.toISOString(), audience);
-      if (!changes.length) throw new HttpError(400, '이 기간에 등록된 이력이 없습니다');
+      if (!changes.length) throw new HttpError(400, '선택한 기간에 등록된 이력이 없습니다');
       return db.transaction(() => {
         const at = now();
         const id = Number(db.run(`INSERT INTO reports (title, from_day, to_day, audience, projects, changes, author_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           title, body.from, body.to, audience, JSON.stringify(projects), JSON.stringify(changes), user.id, at, at).lastInsertRowid);
-        log(user, '보고서 만들기', title);
+        log(user, '보고서 생성', title);
         return { id };
       });
     },
@@ -234,13 +234,13 @@ export function createManage(db, { project, writableProject, isMember, log, setM
           log(user, '보고서 확정 취소', row.title);
           return { ok: true };
         }
-        if (row.final) throw new HttpError(409, '확정한 보고서입니다. 확정을 취소한 뒤 고치세요');
+        if (row.final) throw new HttpError(409, '확정된 보고서입니다. 확정을 취소한 후 수정하세요');
         const title = body.title === undefined ? row.title : requireText(body.title, '제목', 120);
         const summary = body.summary === undefined ? row.summary : optionalText(body.summary, '요약', 5000);
         const ids = new Set(JSON.parse(row.changes).map((c) => c.id));
-        if (body.excluded !== undefined && !(Array.isArray(body.excluded) && body.excluded.every((x) => ids.has(x)))) throw new HttpError(400, '뺄 이력이 올바르지 않습니다');
+        if (body.excluded !== undefined && !(Array.isArray(body.excluded) && body.excluded.every((x) => ids.has(x)))) throw new HttpError(400, '제외할 이력 정보가 올바르지 않습니다');
         const excluded = [...new Set(body.excluded ?? JSON.parse(row.excluded))];
-        if (body.final === true && excluded.length === ids.size) throw new HttpError(400, '보고서에 넣을 이력을 하나 이상 남기세요');
+        if (body.final === true && excluded.length === ids.size) throw new HttpError(400, '보고서에 포함할 이력을 1건 이상 선택하세요');
         db.run('UPDATE reports SET title = ?, summary = ?, excluded = ?, final = ?, updated_at = ? WHERE id = ?', title, summary, JSON.stringify(excluded), body.final === true ? 1 : 0, now(), id);
         if (body.final === true) log(user, '보고서 확정', title);
         return { ok: true };
@@ -256,7 +256,7 @@ export function createManage(db, { project, writableProject, isMember, log, setM
     },
     reportFile(user, id) {
       const r = publicReport(user, reportRow(id));
-      if (!r.final) throw new HttpError(409, '확정한 보고서만 내보낼 수 있습니다');
+      if (!r.final) throw new HttpError(409, '확정된 보고서만 내보낼 수 있습니다');
       const changes = r.changes.filter((c) => !r.excluded.includes(c.id));
       const inside = r.audience === 'internal';
       const count = (kind) => changes.filter((c) => c.kind === kind).length;
@@ -266,7 +266,7 @@ export function createManage(db, { project, writableProject, isMember, log, setM
           { name: '요약', widths: [16, 80], rows: [['제목', r.title], ['기간', `${r.from} ~ ${r.to}`], ['프로젝트', r.projects.map((p) => p.name).join(', ')],
             ['전체', changes.length], ...Object.entries(KINDS).map(([kind, label]) => [label, count(kind)]), ['요약', r.summary]] },
           { name: '변경 내역', header: true, widths: [18, 12, 12, 8, 14, 18, 32, 6, 24, 48, 40, 40, ...(inside ? [14, 32, 12] : [])], rows: [
-            ['프로젝트', '버전', '등록일', '종류', '대분류', '기능', '제목', '번호', '항목', '이유', '바뀐 점', '좋아진 점', ...(inside ? ['명세 대조', '명세 차이', '작성자'] : [])],
+            ['프로젝트', '버전', '등록일', '유형', '대분류', '기능', '제목', '번호', '항목', '변경 사유', '변경 내용', '개선 효과', ...(inside ? ['명세 대조', '명세 비교 내용', '작성자'] : [])],
             ...changes.flatMap((c) => c.items.map((i, n) => [c.project, c.version, localDay(c.createdAt), KINDS[c.kind], c.group, c.feature, c.title, n + 1, i.title, i.why, i.what, i.effect,
               ...(inside ? [SPEC_STATUS[i.specStatus], i.specNote, c.author] : [])]))] },
         ]),

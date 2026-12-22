@@ -39,7 +39,7 @@ export async function api(method, path, body) {
     method,
     headers: { 'X-Revix': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body),
-  }).catch(() => { throw new Error('서버에 연결할 수 없습니다. 서버가 켜져 있는지 확인하세요'); });
+  }).catch(() => { throw new Error('서버에 연결할 수 없습니다. 서버가 실행 중인지 확인하세요.'); });
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;

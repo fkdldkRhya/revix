@@ -31,17 +31,17 @@ export function showLogin(app, done) {
   const id = loginId();
   const pw = passwordField('비밀번호', { autocomplete: 'current-password' });
   screen(app, '로그인', '', [h('label', { class: 'field' }, h('span', {}, '아이디'), id), pw.field,
-    h('p', { class: 'muted small' }, '계정이 없거나 비밀번호를 잊었다면 관리자에게 요청하세요.')], '로그인', async () => {
+    h('p', { class: 'muted small' }, '계정이 없거나 비밀번호를 잊으셨다면 관리자에게 문의하세요.')], '로그인', async () => {
     const { user } = await api('POST', '/login', { loginId: id.value, password: pw.input.value });
     if (user.mustChange) showNewPassword(app, done, pw.input.value); else done();
   });
 }
 
-const same = (a, b) => { if (a.value !== b.value) throw new Error('비밀번호 확인이 서로 다릅니다'); };
+const same = (a, b) => { if (a.value !== b.value) throw new Error('비밀번호가 일치하지 않습니다.'); };
 
 export function showSetup(app, canSetup, done) {
   if (!canSetup) {
-    screen(app, '아직 준비 중입니다', '관리자 계정이 없습니다. 서버가 설치된 PC의 브라우저에서 아래 주소를 열어 관리자 계정을 먼저 만들어 주세요.',
+    screen(app, '초기 설정이 필요합니다', '아직 관리자 계정이 생성되지 않았습니다. 서버가 설치된 PC의 브라우저에서 아래 주소로 접속해 관리자 계정을 먼저 만들어 주세요.',
       [h('code', { class: 'block' }, `http://localhost:${location.port || 80}`)], '', () => {});
     return;
   }
@@ -49,11 +49,11 @@ export function showSetup(app, canSetup, done) {
   const id = loginId();
   const pw = passwordField('비밀번호', { minlength: 8, autocomplete: 'new-password' });
   const again = passwordField('비밀번호 확인', { minlength: 8, autocomplete: 'new-password' });
-  screen(app, '관리자 계정 만들기', '처음 한 번만 정하면 됩니다. 이 계정으로 직원을 추가하고 담당 프로젝트를 지정합니다.', [
+  screen(app, '관리자 계정 생성', '최초 1회만 설정하면 됩니다. 이 계정으로 사용자를 추가하고 프로젝트 담당자를 지정할 수 있습니다.', [
     h('label', { class: 'field' }, h('span', {}, '이름'), name),
-    h('label', { class: 'field' }, h('span', {}, '아이디'), id, h('small', {}, '영문, 숫자, . _ @ -')),
+    h('label', { class: 'field' }, h('span', {}, '아이디'), id, h('small', {}, '영문, 숫자 및 . _ @ - 사용 가능')),
     pw.field, again.field, h('p', { class: 'muted small' }, '비밀번호는 8자 이상이어야 합니다.'),
-  ], '계정 만들고 시작', async () => {
+  ], '계정 생성 후 시작', async () => {
     same(pw.input, again.input);
     await api('POST', '/setup', { name: name.value, loginId: id.value, password: pw.input.value });
     done();
@@ -61,11 +61,11 @@ export function showSetup(app, canSetup, done) {
 }
 
 export function showNewPassword(app, done, current) {
-  const old = passwordField('관리자에게 받은 비밀번호', { autocomplete: 'current-password' });
+  const old = passwordField('임시 비밀번호', { autocomplete: 'current-password' });
   const pw = passwordField('새 비밀번호', { minlength: 8, autocomplete: 'new-password' });
   const again = passwordField('새 비밀번호 확인', { minlength: 8, autocomplete: 'new-password' });
-  screen(app, '새 비밀번호 정하기', '관리자가 만든 첫 비밀번호는 본인만 아는 것으로 바꿔야 합니다.',
-    [!current && old.field, pw.field, again.field, h('p', { class: 'muted small' }, '8자 이상이어야 합니다.')], '바꾸고 시작', async () => {
+  screen(app, '비밀번호 변경', '임시 비밀번호는 최초 로그인 시 새 비밀번호로 변경해야 합니다.',
+    [!current && old.field, pw.field, again.field, h('p', { class: 'muted small' }, '비밀번호는 8자 이상이어야 합니다.')], '변경 후 시작', async () => {
       same(pw.input, again.input);
       await api('POST', '/password', { current: current ?? old.input.value, next: pw.input.value });
       done();

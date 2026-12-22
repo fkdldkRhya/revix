@@ -13,7 +13,7 @@ export class HttpError extends Error {
 
 export const requireText = (value, label, max) => {
   if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, `${label}을(를) 입력하세요`);
-  if (value.trim().length > max) throw new HttpError(400, `${label}은(는) ${max}자까지 쓸 수 있습니다`);
+  if (value.trim().length > max) throw new HttpError(400, `${label}은(는) 최대 ${max}자까지 입력할 수 있습니다`);
   return value.trim();
 };
 
@@ -30,14 +30,14 @@ const unique = (label, fn) => {
 
 const readLoginId = (value) => {
   const id = requireText(value, '아이디', 64).toLowerCase();
-  if (!/^[a-z0-9][a-z0-9._@-]+$/.test(id)) throw new HttpError(400, '아이디는 영문, 숫자, . _ @ - 만 써서 2자 이상이어야 합니다');
+  if (!/^[a-z0-9][a-z0-9._@-]+$/.test(id)) throw new HttpError(400, '아이디는 영문, 숫자, . _ @ - 만 사용하여 2자 이상 입력하세요');
   return id;
 };
 
 export const checkPassword = (value, loginId) => {
   if (typeof value !== 'string' || value.length < 8) throw new HttpError(400, '비밀번호는 8자 이상이어야 합니다');
-  if (value.length > 200) throw new HttpError(400, '비밀번호가 너무 깁니다');
-  if (value.toLowerCase() === loginId) throw new HttpError(400, '비밀번호를 아이디와 같게 할 수 없습니다');
+  if (value.length > 200) throw new HttpError(400, '비밀번호는 200자 이하로 입력하세요');
+  if (value.toLowerCase() === loginId) throw new HttpError(400, '비밀번호는 아이디와 다르게 설정하세요');
   return value;
 };
 
@@ -70,7 +70,7 @@ export function createStore(db) {
     const names = new Map();
     for (const id of next) {
       const row = Number.isInteger(id) && db.get('SELECT name FROM users WHERE id = ?', id);
-      if (!row) throw new HttpError(400, '없는 사용자입니다');
+      if (!row) throw new HttpError(400, '존재하지 않는 사용자입니다');
       names.set(id, row.name);
     }
     const current = db.all('SELECT m.user_id AS id, u.name FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ?', projectId);
@@ -91,7 +91,7 @@ export function createStore(db) {
 
   function checkFolder(id) {
     if (id === null || id === undefined) return null;
-    if (!Number.isInteger(id) || !db.get('SELECT 1 FROM folders WHERE id = ?', id)) throw new HttpError(400, '없는 폴더입니다');
+    if (!Number.isInteger(id) || !db.get('SELECT 1 FROM folders WHERE id = ?', id)) throw new HttpError(400, '존재하지 않는 폴더입니다');
     return id;
   }
 
@@ -101,7 +101,7 @@ export function createStore(db) {
   });
 
   function knownImage(id) {
-    if (id && !db.get('SELECT 1 FROM images WHERE id = ?', id)) throw new HttpError(422, '서버에 올라오지 않은 이미지가 있습니다');
+    if (id && !db.get('SELECT 1 FROM images WHERE id = ?', id)) throw new HttpError(422, '서버에 업로드되지 않은 이미지가 있습니다');
     return id;
   }
 
@@ -116,7 +116,7 @@ export function createStore(db) {
   function applySpec(user, projectId, patch) {
     const rev = currentRev(projectId);
     if (patch.baseRev !== rev) {
-      throw new HttpError(409, `명세서가 그사이 바뀌었습니다 (내 기준 ${patch.baseRev}판, 최신 ${rev}판). 최신 명세서를 다시 받아 대조하세요`, { rev });
+      throw new HttpError(409, `다른 사용자가 명세서를 수정했습니다 (기준 ${patch.baseRev}판, 최신 ${rev}판). 최신 명세서를 다시 받아 대조하세요`, { rev });
     }
     const codes = {};
     let next = db.all('SELECT code FROM features WHERE project_id = ?', projectId)
@@ -141,7 +141,7 @@ export function createStore(db) {
       if (!changes) throw new HttpError(422, `명세서에 ${code} 기능이 없습니다`);
     }
     const twice = db.get('SELECT grp, name FROM features WHERE project_id = ? AND removed = 0 GROUP BY grp, name HAVING COUNT(*) > 1', projectId);
-    if (twice) throw new HttpError(422, `명세서에 같은 기능이 이미 있습니다: ${twice.grp} > ${twice.name}. 새로 만들지 말고 그 기능의 코드로 고치세요`);
+    if (twice) throw new HttpError(422, `명세서에 같은 기능이 이미 있습니다: ${twice.grp} > ${twice.name}. 새로 추가하지 말고 기존 기능 코드를 수정하세요`);
     db.run('INSERT INTO spec_revisions (project_id, rev, note, author_id, features, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       projectId, rev + 1, patch.note, user.id, JSON.stringify(activeFeatures(projectId)), now());
     log(user, '명세서 등록', `${rev + 1}판 ${patch.note}`.trim(), projectId);
@@ -188,7 +188,7 @@ export function createStore(db) {
         const parentId = checkFolder(body.parentId);
         // 자기 자신이나 하위 폴더 안으로 옮기면 트리에서 통째로 사라진다.
         for (let at = parentId; at !== null; at = db.get('SELECT parent_id FROM folders WHERE id = ?', at).parent_id) {
-          if (at === id) throw new HttpError(400, '폴더를 자기 안으로 옮길 수 없습니다');
+          if (at === id) throw new HttpError(400, '폴더는 자기 자신이나 하위 폴더로 이동할 수 없습니다');
         }
         db.run('UPDATE folders SET parent_id = ? WHERE id = ?', parentId, id);
       }
@@ -218,7 +218,7 @@ export function createStore(db) {
         const { lastInsertRowid } = unique('이름의 프로젝트', () => db.run(
           'INSERT INTO projects (name, description, folder_id, created_at) VALUES (?, ?, ?, ?)', name, description, folderId, now()));
         const id = Number(lastInsertRowid);
-        log(user, '프로젝트 만들기', name, id);
+        log(user, '프로젝트 생성', name, id);
         setMembers(user, id, [user.id]);
         if (remote) db.run('INSERT INTO project_repos (project_id, remote) VALUES (?, ?)', id, remote);
         return { id, name };
@@ -228,7 +228,7 @@ export function createStore(db) {
     updateProject(user, id, body) {
       const was = writableProject(user, id);
       if ((body.memberIds !== undefined || body.archived !== undefined) && user.role !== 'admin') {
-        throw new HttpError(403, '담당자 지정과 보관은 관리자만 할 수 있습니다');
+        throw new HttpError(403, '담당자 지정 및 보관 설정은 관리자만 변경할 수 있습니다');
       }
       return db.transaction(() => {
         if (body.name !== undefined) {
@@ -276,14 +276,14 @@ export function createStore(db) {
       const { name } = project(id);
       const row = db.get(`SELECT r.rev, r.note, r.created_at AS createdAt, u.name AS author, r.features
         FROM spec_revisions r JOIN users u ON u.id = r.author_id WHERE r.project_id = ? AND r.rev = ?`, id, rev);
-      if (!row) throw new HttpError(404, '없는 명세서 판입니다');
+      if (!row) throw new HttpError(404, '해당 명세서 판을 찾을 수 없습니다');
       return { project: { id, name }, ...row, features: JSON.parse(row.features) };
     },
 
     pushSpec(user, id, body) {
       writableProject(user, id);
       const { errors, value } = validateSpecPatch(body);
-      if (errors.length) throw new HttpError(422, '명세서 형식이 맞지 않습니다', { errors });
+      if (errors.length) throw new HttpError(422, '명세서 형식이 올바르지 않습니다', { errors });
       return db.transaction(() => {
         const codes = applySpec(user, id, value);
         return { rev: value.baseRev + 1, codes };
@@ -335,9 +335,9 @@ export function createStore(db) {
     submit(user, id, body) {
       writableProject(user, id);
       const { errors, value } = validateSubmission(body);
-      if (errors.length) throw new HttpError(422, '문서에 고칠 부분이 있습니다', { errors });
+      if (errors.length) throw new HttpError(422, '문서에 수정이 필요한 항목이 있습니다', { errors });
       for (const image of value.changes.flatMap((c) => [c.before.image, c.after.image]).filter(Boolean)) {
-        if (!db.get('SELECT 1 FROM images WHERE id = ?', image)) throw new HttpError(422, '서버에 올라오지 않은 이미지가 있습니다');
+        if (!db.get('SELECT 1 FROM images WHERE id = ?', image)) throw new HttpError(422, '서버에 업로드되지 않은 이미지가 있습니다');
       }
 
       // 응답을 못 받아 다시 보낸 경우 같은 문서가 두 번 쌓이지 않게 한다.
@@ -383,7 +383,7 @@ export function createStore(db) {
         });
         // 이번 등록으로 새 판이 생겼으면 그 판에도 방금 바뀐 사진이 남게 한다.
         if (patched) db.run('UPDATE spec_revisions SET features = ? WHERE project_id = ? AND rev = ?', JSON.stringify(activeFeatures(id)), id, currentRev(id));
-        log(user, '이력 등록', value.changes.length ? value.changes.map((c) => c.title).join(', ') : '등록할 변경 없음으로 기록', id);
+        log(user, '이력 등록', value.changes.length ? value.changes.map((c) => c.title).join(', ') : '변경 없음으로 기록', id);
         return { id: submissionId, versionId, changeIds, codes, specRev: currentRev(id) };
       });
     },
@@ -405,7 +405,7 @@ export function createStore(db) {
           s.author_id, s.commits AS all_commits, s.spec_rev, u.name AS author
         FROM changes c JOIN versions v ON v.id = c.version_id JOIN features f ON f.id = c.feature_id
         JOIN submissions s ON s.id = c.submission_id JOIN users u ON u.id = s.author_id WHERE c.id = ?`, id);
-      if (!row) throw new HttpError(404, '이력을 찾을 수 없습니다. 삭제됐을 수 있습니다');
+      if (!row) throw new HttpError(404, '이력을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다');
       const shas = JSON.parse(row.commits);
       const noShot = JSON.parse(row.no_shot);
       return {
@@ -425,7 +425,7 @@ export function createStore(db) {
       const row = db.get(`SELECT c.submission_id, c.version_id, c.title, c.project_id, s.author_id FROM changes c
         JOIN submissions s ON s.id = c.submission_id WHERE c.id = ?`, id);
       if (!row) throw new HttpError(404, '이력을 찾을 수 없습니다');
-      if (user.role !== 'admin' && row.author_id !== user.id) throw new HttpError(403, '작성자와 관리자만 지울 수 있습니다');
+      if (user.role !== 'admin' && row.author_id !== user.id) throw new HttpError(403, '작성자와 관리자만 삭제할 수 있습니다');
       return db.transaction(() => {
         db.run('DELETE FROM changes WHERE id = ?', id);
         log(user, '이력 삭제', row.title, row.project_id);
@@ -443,7 +443,7 @@ export function createStore(db) {
       const name = requireText(body.name, '이름', 40);
       const hash = await hashPassword(checkPassword(body.password, loginId));
       // 비밀번호를 계산하는 사이 다른 요청이 먼저 끝났을 수 있어 여기서 다시 확인한다.
-      if (!needsSetup(db)) throw new HttpError(409, '관리자 계정이 이미 있습니다');
+      if (!needsSetup(db)) throw new HttpError(409, '관리자 계정이 이미 존재합니다');
       return unique('아이디', () => {
         const old = db.get("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1");
         if (old) db.run('UPDATE users SET login_id = ?, name = ?, password_hash = ?, must_change = 0, active = 1 WHERE id = ?', loginId, name, hash, old.id);
@@ -476,11 +476,11 @@ export function createStore(db) {
         active: body.active === undefined ? !!row.active : body.active === true,
       };
       if (actor.id === id && (next.role !== 'admin' || !next.active)) {
-        throw new HttpError(400, '자기 자신의 관리자 권한은 해제할 수 없습니다');
+        throw new HttpError(400, '본인의 관리자 권한은 해제할 수 없습니다');
       }
       unique('아이디', () => db.run('UPDATE users SET login_id = ?, name = ?, role = ?, active = ? WHERE id = ?', next.loginId, next.name, next.role, next.active ? 1 : 0, id));
       const notes = [next.name !== row.name && `이름 ${row.name} → ${next.name}`, next.loginId !== row.login_id && '아이디',
-        next.role !== row.role && (next.role === 'admin' ? '관리자 권한 부여' : '관리자 권한 해제'), next.active !== !!row.active && (next.active ? '다시 사용' : '사용 중지')].filter(Boolean);
+        next.role !== row.role && (next.role === 'admin' ? '관리자 권한 부여' : '관리자 권한 해제'), next.active !== !!row.active && (next.active ? '사용 재개' : '사용 중지')].filter(Boolean);
       if (notes.length) log(actor, '사용자 변경', `${next.name}: ${notes.join(', ')}`);
       if (!next.active) db.run('DELETE FROM sessions WHERE user_id = ?', id);
       return publicUser(db.get('SELECT * FROM users WHERE id = ?', id));
@@ -489,7 +489,7 @@ export function createStore(db) {
     async resetPassword(actor, id, body) {
       const row = db.get('SELECT * FROM users WHERE id = ?', id);
       if (!row) throw new HttpError(404, '사용자를 찾을 수 없습니다');
-      if (actor.id === id) throw new HttpError(400, '내 비밀번호는 비밀번호 변경에서 바꾸세요');
+      if (actor.id === id) throw new HttpError(400, '본인 비밀번호는 비밀번호 변경 메뉴에서 변경하세요');
       const hash = await hashPassword(checkPassword(body.password, row.login_id));
       db.run('UPDATE users SET password_hash = ?, must_change = 1 WHERE id = ?', hash, id);
       db.run('DELETE FROM sessions WHERE user_id = ?', id);

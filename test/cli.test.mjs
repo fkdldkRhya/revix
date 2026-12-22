@@ -108,8 +108,8 @@ test('명세서가 없으면 변경 전 코드로 1판을 만들고, 이번 변�
   await assert.rejects(cli('spec-check'), /시점에 없는 파일/);
   write({ baseRev: 0, note: '처음', upsert: [feature], skipped: [{ screen: '시험 화면', reason: '메뉴에 없음' }] });
   const shown = await cli('spec-check');
-  assert.match(shown, /코드만 보고 작성: 1개 \(등록\)[\s\S]*연결되지 않은 화면 파일 1개[\s\S]*src\/pages\/Lost\.jsx/);
-  assert.match(shown, /1판[\s\S]*하는 일: 새 주문[\s\S]*시험 화면: 메뉴에 없음/);
+  assert.match(shown, /코드만 확인: 1개 \(등록\)[\s\S]*연결되지 않은 화면 파일 1개[\s\S]*src\/pages\/Lost\.jsx/);
+  assert.match(shown, /1판[\s\S]*기능 설명: 새 주문[\s\S]*시험 화면: 메뉴에 없음/);
   await assert.rejects(cli('spec-push'), /확인 코드/);
   const code = /확인 코드: (\w+)/.exec(shown)[1];
   write({ baseRev: 0, note: '처음', upsert: [{ ...feature, name: '몰래 바꿈' }], skipped: [] });
@@ -122,7 +122,7 @@ test('명세서가 없으면 변경 전 코드로 1판을 만들고, 이번 변�
   writeFileSync(got.draftFile, JSON.stringify({ version: 'v2', excluded: [{ files: ['**'], reason: '시험용 제외' }],
     spec: { baseRev: 1, note: '수량 제한 변경', upsert: [{ code: 'F-001', rules: ['수량은 2 이상이어야 한다'] }] } }));
   const check = await cli('check');
-  assert.match(check, /2판[\s\S]*빠지는 규칙: 수량은 1[\s\S]*추가되는 규칙: 수량은 2/);
+  assert.match(check, /2판[\s\S]*삭제된 규칙: 수량은 1[\s\S]*추가된 규칙: 수량은 2/);
   await cli('submit', '--confirm', /확인 코드: (\w+)/.exec(check)[1]);
   const spec = await json('spec');
   assert.equal(spec.rev, 2);
@@ -135,12 +135,12 @@ test('화면 이미지가 없으면 까닭을 적어야 하고, 명세서와 맞
   const side = (extra) => ({ note: '그때의 동작입니다', ...extra });
   const item = { title: '수량', why: '수량을 잘못 넣어 반품이 잦았습니다', what: '3개부터 주문합니다', effect: '반품이 줄어듭니다', source: 'developer', sourceNote: '답변', specStatus: 'match' };
   const attempt = (before, after) => { writeFileSync(got.draftFile, JSON.stringify({ version: 'v3', changes: [{ feature: 'F-001', title: '수량', kind: 'change', before, after, items: [item], files: ['**'] }] })); return cli('check'); };
-  await assert.rejects(attempt(side(), side()), /이미지가 없는 까닭/);
+  await assert.rejects(attempt(side(), side()), /화면 이미지가 없는 사유/);
   await assert.rejects(attempt(side({ noShot: 'none' }), side({ noShot: 'none' })), /주문 > 등록/);
-  await assert.rejects(attempt(side({ noShot: 'blocked' }), side({ noShot: 'same' })), /무엇 때문에 찍지 못했는지/);
+  await assert.rejects(attempt(side({ noShot: 'blocked' }), side({ noShot: 'same' })), /화면 캡처가 불가능한 구체적인 사유/);
   const why = '표 부품의 사용 기간이 끝나 열리지 않음';
   const shown = await attempt(side({ noShot: 'blocked', noShotWhy: why }), side({ noShot: 'blocked', noShotWhy: why }));
-  assert.match(shown, /변경 후 화면 없음: 화면을 찍지 못함 \(표 부품/);
+  assert.match(shown, /변경 후 화면 없음: 화면 캡처 불가 \(표 부품/);
   await cli('submit', '--confirm', /확인 코드: (\w+)/.exec(shown)[1]);
   const { id } = db.get('SELECT MAX(id) AS id FROM changes');
   assert.equal(JSON.parse(db.get('SELECT no_shot FROM changes WHERE id = ?', id).no_shot).after.noShotWhy, why);
@@ -211,14 +211,14 @@ test('첫 명세서에서 열어 본 기능은 찍은 화면이 함께 올라가
   const feature = { group: '주문', name: '등록', description: '새 주문을 만든다', screen: '주문 > 등록', rules: ['수량은 1 이상이어야 한다'], files: ['a.txt'], checked: 'run' };
   const write = (extra) => writeFileSync(got.specFile, JSON.stringify({ baseRev: 0, note: '처음', upsert: [{ ...feature, ...extra }], skipped: [] }));
   write({});
-  await assert.rejects(cli('spec-check'), (e) => /그때 찍은 화면/.test(e.stderr));
+  await assert.rejects(cli('spec-check'), (e) => /캡처한 화면 이미지/.test(e.stderr));
   write({ image: 'spec/order.png' });
   await assert.rejects(cli('spec-check'), (e) => /파일이 없습니다/.test(e.stderr));
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   mkdirSync(join(got.workDir, 'spec'), { recursive: true });
   writeFileSync(join(got.workDir, 'spec/order.png'), png);
   const shown = await cli('spec-check');
-  assert.match(shown, /화면 사진: .*order\.png[\s\S]*화면 사진이 있는 기능: 1개 \/ 전체 1개/);
+  assert.match(shown, /화면 이미지: .*order\.png[\s\S]*화면 이미지 등록 기능: 1개 \/ 전체 1개/);
   const code = /확인 코드: (\w+)/.exec(shown)[1];
   writeFileSync(join(got.workDir, 'spec/order.png'), Buffer.concat([png, Buffer.from('바뀜')]));
   await assert.rejects(cli('spec-push', '--confirm', code), (e) => /확인 코드/.test(e.stderr));

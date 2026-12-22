@@ -22,17 +22,17 @@ function openViewer(c, start) {
       h('div', { class: 'overlay-top' }, h('img', { src: `/api/images/${c.before.image}`, alt: '변경 전 화면' })), h('div', { class: 'overlay-line' }));
     const range = h('input', { type: 'range', min: 0, max: 100, step: 0.5, value: 50, 'aria-label': '전후 비교 위치', oninput: () => box.style.setProperty('--at', `${range.value}%`) });
     box.append(range);
-    return [h('div', { class: 'split small muted' }, h('span', {}, '왼쪽: 변경 전'), h('span', {}, '화면 위를 좌우로 미세요'), h('span', {}, '오른쪽: 변경 후')), box];
+    return [h('div', { class: 'split small muted' }, h('span', {}, '왼쪽: 변경 전'), h('span', {}, '경계선을 좌우로 움직여 비교하세요'), h('span', {}, '오른쪽: 변경 후')), box];
   };
   const show = (mode) => body.replaceChildren(
-    both ? segment([['side', '나란히'], ['overlay', '겹쳐서 비교'], ['before', '변경 전'], ['after', '변경 후']], mode, show) : '',
+    both ? segment([['side', '나란히 보기'], ['overlay', '겹쳐서 비교'], ['before', '변경 전'], ['after', '변경 후']], mode, show) : '',
     ...(mode === 'overlay' ? overlay() : [h('div', { class: mode === 'side' ? 'viewer-pair' : '' },
       (mode === 'side' ? ['before', 'after'] : [mode]).map((which) => h('figure', {}, h('figcaption', {}, which === 'before' ? '변경 전' : '변경 후'), h('div', { class: 'desk' }, screenshot(c, which, { onMark: () => {} })))))]));
   show(both ? 'side' : start);
   openDialog(c.title, body, { size: 'full' });
 }
 
-const NO_SHOT = { none: '화면이 없는 기능', same: '화면은 그대로이고 동작만 바뀜', absent: '이때는 없는 화면', blocked: '화면을 찍지 못함' };
+const NO_SHOT = { none: '화면 없는 기능', same: '화면 동일 (동작만 변경)', absent: '해당 시점에 화면 없음', blocked: '화면 캡처 불가' };
 function compare(c, select) {
   const frame = (which, label, absent) => {
     const side = c[which];
@@ -53,10 +53,10 @@ function compare(c, select) {
   setHeight(prefs.shotHeight);
   const width = () => box.clientWidth || 1;
   box.append(
-    frame('before', '변경 전', '새로 생긴 기능이라 이전 화면이 없습니다.'),
+    frame('before', '변경 전', '신규 기능으로 변경 전 화면이 없습니다.'),
     splitter({ label: '전후 화면 너비', get: () => prefs.cut * width(), set: (px) => setCut(px / width()), limits: () => [width() * 0.2, width() * 0.8],
       reset: () => setCut(defaultOf('cut')), done: () => setPref('cut', prefs.cut) }),
-    frame('after', '변경 후', '기능이 삭제되어 화면이 없습니다.'));
+    frame('after', '변경 후', '삭제된 기능으로 변경 후 화면이 없습니다.'));
   const views = [...box.querySelectorAll('.shot-view')];
   // 긴 화면은 한쪽을 내리면 다른 쪽도 같은 비율로 따라 내린다.
   let leader = null;
@@ -90,9 +90,9 @@ function changeDoc(c) {
   const step = (id, name, label) => iconButton(name, label, () => go(`#/p/${c.projectId}/c/${id}`), { disabled: !id });
   const line = (label, text) => [h('dt', {}, label), h('dd', {}, text)];
   const remove = attempt(async () => {
-    if (!await confirmDialog('이력 삭제', '이 이력을 지웁니다. 되돌릴 수 없습니다.', '삭제')) return;
+    if (!await confirmDialog('이력 삭제', '이 이력을 삭제합니다. 삭제한 이력은 복구할 수 없습니다.', '삭제')) return;
     const { reopened } = await api('DELETE', `/changes/${c.id}`);
-    toast(reopened ? '이력을 지웠습니다. 해당 커밋은 /revix에서 다시 등록할 수 있습니다' : '이력을 지웠습니다');
+    toast(reopened ? '이력을 삭제했습니다. 해당 커밋은 /revix에서 다시 등록할 수 있습니다.' : '이력을 삭제했습니다.');
     await hooks.reload();
     go(`#/p/${c.projectId}`);
   });
@@ -102,18 +102,18 @@ function changeDoc(c) {
       h('div', { class: 'split' },
         h('p', { class: 'crumb' }, c.feature.group, icon('chevron'), h('a', { href: `#/p/${c.projectId}/f/${c.feature.code}` }, c.feature.name), h('code', {}, c.feature.code)),
         h('div', { class: 'actions no-print' }, step(order[at + 1], 'prev', '이전 이력'), step(order[at - 1], 'next', '다음 이력'),
-          iconButton('link', '링크 복사', () => copy(location.href, '링크를 복사했습니다')), iconButton('print', '인쇄', () => window.print()),
+          iconButton('link', '링크 복사', () => copy(location.href, '링크를 복사했습니다.')), iconButton('print', '인쇄', () => window.print()),
           c.canDelete && iconButton('trash', '이력 삭제', remove))),
       h('h2', {}, c.title),
       h('div', { class: 'facts' }, kindTag(c.kind), h('span', {}, '버전 ', h('a', { href: `#/p/${c.projectId}/v/${c.version.id}` }, c.version.name)),
         h('span', {}, `${day(c.createdAt)} 등록`), h('span', {}, c.author), h('span', {}, c.specRev ? h('a', { href: `#/p/${c.projectId}/spec/${c.specRev}` }, `명세서 ${c.specRev}판`) : '명세서 없음', c.specRev > 0 && ' 기준'))),
     ...compare(c, select),
-    h('section', { class: 'reasons' }, h('h3', {}, '바꾼 이유'), h('ol', {}, c.items.map((item, i) => h('li', { 'data-n': String(i + 1), onclick: () => select(i + 1, 'reason') },
+    h('section', { class: 'reasons' }, h('h3', {}, '변경 상세'), h('ol', {}, c.items.map((item, i) => h('li', { 'data-n': String(i + 1), onclick: () => select(i + 1, 'reason') },
       h('span', { class: 'num' }, String(i + 1)),
       h('div', {},
         h('div', { class: 'item-head' }, h('h4', {}, item.title), h('span', { class: `status ${item.specStatus}` }, STATUS[item.specStatus])),
         h('p', { class: 'why' }, item.why),
-        h('dl', {}, line('바뀐 점', item.what), line('좋아진 점', item.effect), item.specNote && line('명세 대조', item.specNote),
+        h('dl', {}, line('변경 내용', item.what), line('개선 효과', item.effect), item.specNote && line('명세 비교 내용', item.specNote),
           line('근거', `${SOURCES[item.source]}, ${item.sourceNote}`)),
         item.devNote && h('details', { onclick: (e) => e.stopPropagation() }, h('summary', {}, '개발 메모'), h('p', {}, item.devNote))))))),
     feedback(c),
@@ -128,22 +128,22 @@ const ofProject = (projectId, filter = () => true) => state.history.changes.filt
 const featureName = (code) => state.history.features.find((f) => f.code === code)?.name ?? code;
 
 // 명세서는 어느 프로젝트든 같은 칸으로 보여준다.
-const featureBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '하는 일'), h('dd', {}, f.description), h('dt', {}, '화면 위치'), h('dd', {}, f.screen || '적혀 있지 않음'),
-  h('dt', {}, '규칙'), h('dd', {}, f.rules.length ? h('ol', {}, f.rules.map((r) => h('li', {}, r))) : '적혀 있지 않음'),
+const featureBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '기능 설명'), h('dd', {}, f.description), h('dt', {}, '화면 위치'), h('dd', {}, f.screen || '미입력'),
+  h('dt', {}, '규칙'), h('dd', {}, f.rules.length ? h('ol', {}, f.rules.map((r) => h('li', {}, r))) : '미입력'),
   // 사진이 없는 기능은 자리를 남기지 않는다.
-  f.image && [h('dt', {}, '화면'), h('dd', {}, h('a', { class: 'spec-shot', href: `/api/images/${f.image}`, target: '_blank', rel: 'noopener', title: '새 창에서 크게 보기' },
+  f.image && [h('dt', {}, '화면 이미지'), h('dd', {}, h('a', { class: 'spec-shot', href: `/api/images/${f.image}`, target: '_blank', rel: 'noopener', title: '새 창에서 크게 보기' },
     h('img', { src: `/api/images/${f.image}`, alt: `${f.name} 화면`, loading: 'lazy' })))]);
 
 function specDoc(spec) {
-  if (!spec.rev) return h('div', { class: 'empty' }, h('h2', {}, '아직 기능 명세서가 없습니다'), h('p', {}, '프로젝트 폴더의 Claude Code에서 /revix를 실행하면 초안을 만들어 등록합니다.'));
+  if (!spec.rev) return h('div', { class: 'empty' }, h('h2', {}, '등록된 기능 명세서가 없습니다'), h('p', {}, '프로젝트 폴더의 Claude Code에서 /revix를 실행하면 기능 명세서 초안을 생성해 등록합니다.'));
   const { specs } = state.history;
   const base = `#/p/${spec.project.id}/spec`;
   const latest = specs[0]?.rev ?? spec.rev;
-  const pick = specs.length > 1 && h('select', { 'aria-label': '볼 명세서 판', onchange: () => go(`${base}/${pick.value}`) },
+  const pick = specs.length > 1 && h('select', { 'aria-label': '명세서 판 선택', onchange: () => go(`${base}/${pick.value}`) },
     specs.map((s) => h('option', { value: String(s.rev), selected: s.rev === spec.rev }, `${s.rev}판 (${day(s.createdAt)})${s.rev === latest ? ' 최신' : ''}`)));
   return sheet(`${spec.project.name} 기능 명세서`, { facts: [`${spec.rev}판`, day(spec.createdAt), spec.author, spec.note], actions: [pick,
-    spec.rev > 1 && h('a', { class: 'button', href: `#/p/${spec.project.id}/diff/${spec.rev - 1}-${spec.rev}` }, '달라진 점 보기'), iconButton('print', '인쇄', () => window.print())] },
-    spec.rev < latest && h('p', { class: 'old-spec' }, `지난 판입니다. 지금은 ${latest}판을 씁니다. `, h('a', { href: base }, '최신 명세서 보기')),
+    spec.rev > 1 && h('a', { class: 'button', href: `#/p/${spec.project.id}/diff/${spec.rev - 1}-${spec.rev}` }, '이전 판과 비교'), iconButton('print', '인쇄', () => window.print())] },
+    spec.rev < latest && h('p', { class: 'old-spec' }, `이전 판입니다. 현재 최신 명세서는 ${latest}판입니다. `, h('a', { href: base }, '최신 명세서 보기')),
     [...Map.groupBy(spec.features, (f) => f.group)].map(([group, list]) => h('section', { class: 'spec-group' }, h('h3', {}, group),
       list.map((f) => h('div', { class: 'spec-item' }, h('h4', {}, h('a', { href: `#/p/${spec.project.id}/f/${f.code}` }, f.name), h('code', {}, f.code)), featureBody(f))))));
 }
@@ -161,24 +161,24 @@ function featureDoc(projectId, { feature: f }) {
     h('section', {}, h('h3', { class: 'big' }, '기능 명세'), featureBody(f)));
 }
 
-const versionDoc = (v) => page(`버전 ${v.name}`, [`${day(v.createdAt)} 첫 등록`],
+const versionDoc = (v) => page(`버전 ${v.name}`, [`${day(v.createdAt)} 최초 등록`],
   h('section', {}, changeList(ofProject(v.projectId, (c) => c.versionId === v.id), (c) => [featureName(c.feature), c.author])),
   v.submissions.map((s) => h('section', {}, h('h3', { class: 'big' }, `${s.author} 등록 기록`),
     meta(s.branch || '브랜치 정보 없음', `커밋 ${s.commits.length}개`, s.working.length > 0 && `커밋 전 파일 ${s.working.length}개 포함`),
     h('ul', {}, s.commits.map((k) => h('li', {}, h('code', {}, k.sha.slice(0, 7)), ` ${k.subject}`))),
-    s.excluded.length > 0 && h('details', {}, h('summary', {}, `이력에서 제외한 파일 ${s.excluded.reduce((n, e) => n + e.files.length, 0)}개`),
+    s.excluded.length > 0 && h('details', {}, h('summary', {}, `이력 제외 파일 ${s.excluded.reduce((n, e) => n + e.files.length, 0)}개`),
       s.excluded.map((e) => h('div', {}, h('p', {}, e.reason), h('ul', { class: 'mono' }, e.files.map((f) => h('li', {}, f)))))))));
 
 // 저장소 주소는 'github.com/팀/이름' 꼴로 저장된다. 내 컴퓨터의 폴더처럼 웹 주소가 아닌 것은 글자로만 보여준다.
 const repoLink = (remote) => (/^[a-z0-9-]+(\.[a-z0-9-]+)+\/\S+$/.test(remote)
   ? h('a', { href: `https://${remote}`, target: '_blank', rel: 'noopener noreferrer', title: '새 창에서 열기' }, remote) : remote);
 
-const projectDoc = (p) => page(p.name, [memberNames(p) ? `담당 ${memberNames(p)}` : '담당자 없음', p.specRev ? `명세서 ${p.specRev}판` : '명세서 없음', `이력 ${p.changeCount}건`],
+const projectDoc = (p) => page(p.name, [memberNames(p) ? `담당자: ${memberNames(p)}` : '담당자 없음', p.specRev ? `명세서 ${p.specRev}판` : '명세서 없음', `이력 ${p.changeCount}건`],
   p.description && h('p', {}, p.description),
   memberSection(p),
-  p.remotes.length > 0 && h('ul', { class: 'mono muted remotes', 'aria-label': 'git 저장소' }, p.remotes.map((r) => h('li', {}, repoLink(r)))),
+  p.remotes.length > 0 && h('ul', { class: 'mono muted remotes', 'aria-label': 'Git 저장소' }, p.remotes.map((r) => h('li', {}, repoLink(r)))),
   p.changeCount ? h('section', {}, changeList(ofProject(p.id).slice(0, 50), (c) => [featureName(c.feature), c.author]))
-    : h('div', { class: 'guide' }, h('p', {}, '이 프로젝트 폴더의 Claude Code에서 ', h('code', {}, '/revix'), '를 실행하면 첫 이력이 여기에 쌓입니다.'), h('button', { type: 'button', onclick: installDialog }, '설치 방법 보기')));
+    : h('div', { class: 'guide' }, h('p', {}, '이 프로젝트 폴더의 Claude Code에서 ', h('code', {}, '/revix'), '를 실행하면 변경 이력이 이곳에 등록됩니다.'), h('button', { type: 'button', onclick: installDialog }, '설치 방법 보기')));
 
 /* ---------- 첫 화면 ---------- */
 function homeDoc() {
@@ -186,9 +186,9 @@ function homeDoc() {
   const top = (title, extra) => h('header', { class: 'doc-head' }, h('div', { class: 'split' }, h('div', { class: 'heading' }, openSideButton(), h('h2', {}, title)), extra));
   if (!state.projects.length) {
     const steps = [
-      isAdmin && ['직원 계정 만들기', '이름, 아이디, 첫 비밀번호를 정해 전달합니다.', '사용자 관리', usersDialog],
-      ['개발자 PC에 스킬 설치', '명령 한 줄을 붙여 넣고 본인 계정으로 로그인합니다.', '설치 방법 보기', installDialog],
-      ['첫 이력 등록', '프로젝트 폴더의 Claude Code에서 /revix를 실행합니다. 프로젝트를 여기서 먼저 만들어 둘 수도 있습니다.', '프로젝트 만들기', () => newProjectDialog(null)],
+      isAdmin && ['직원 계정 생성', '이름, 아이디, 임시 비밀번호를 설정해 직원에게 전달합니다.', '사용자 관리', usersDialog],
+      ['개발자 PC에 스킬 설치', '설치 명령을 실행하고 본인 계정으로 로그인합니다.', '설치 방법 보기', installDialog],
+      ['첫 이력 등록', '프로젝트 폴더의 Claude Code에서 /revix를 실행하세요. 이 화면에서 프로젝트를 먼저 생성해 둘 수도 있습니다.', '프로젝트 만들기', () => newProjectDialog(null)],
     ].filter(Boolean);
     return h('article', { class: 'sheet narrow' }, top(`${state.user.name}님, 시작해 볼까요?`),
       h('ol', { class: 'steps' }, steps.map(([title, text, action, run]) => h('li', {}, h('div', {}, h('h4', {}, title), h('p', { class: 'muted' }, text)), h('button', { type: 'button', onclick: run }, action)))));

@@ -42,7 +42,7 @@
 
 - `kind`: `new` 신규, `change` 변경, `fix` 잘못된 동작 수정, `remove` 삭제. `new`는 before를, `remove`는 after를 생략할 수 있다.
 - `before`/`after`: `image`(작업 폴더 기준 상대 경로 또는 절대 경로)가 원칙이다. 이미지가 없으면 `note`(그때의 동작)와 `noShot`(까닭)이 모두 필요하다.
-  - `noShot`: `none` 화면이 없는 기능 | `same` 화면은 그대로이고 동작만 바뀜 | `absent` 이때는 없는 화면 | `blocked` 화면을 찍지 못함(`noShotWhy` 필수). 고르는 기준은 SKILL.md 4번에 있다.
+  - `noShot`: `none` 화면 없는 기능 | `same` 화면 동일 (동작만 변경) | `absent` 해당 시점에 화면 없음 | `blocked` 화면 캡처 불가(`noShotWhy` 필수). 고르는 기준은 SKILL.md 4번에 있다.
   - 예: `"before": { "note": "표에 외주 전달사항이 없었습니다.", "noShot": "blocked", "noShotWhy": "표 부품의 사용 기간이 끝나 화면이 열리지 않음" }`
 - `items`: 배열 순서가 곧 번호다. 위치는 shot/mark가 만든 `<이미지>.json`에서 자동으로 채운다. 이미지가 있으면 각 번호는 전/후 중 한 곳에는 표시돼 있어야 한다.
 - `specStatus`: `match` | `updated` | `mismatch`. `updated`면 `spec`에 그 기능의 수정이 있어야 하고, `mismatch`면 `specNote`(무엇이 다른지)가 필요하다.

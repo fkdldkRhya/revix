@@ -2,12 +2,12 @@
 // 통과한 값만 허용 목록 방식으로 새 객체에 담아 돌려주므로, 모르는 필드는 저장되지 않는다.
 
 export const KINDS = { new: '신규', change: '변경', fix: '수정', remove: '삭제' };
-export const SPEC_STATUS = { match: '명세 일치', updated: '명세 개정', mismatch: '명세와 다름' };
+export const SPEC_STATUS = { match: '명세 일치', updated: '명세 반영', mismatch: '명세 불일치' };
 // 이유를 어디서 확인했는지. '추측'은 일부러 두지 않는다. 근거가 없으면 개발자에게 물어야 한다.
 export const SOURCES = { developer: '개발자 답변', commit: '커밋 메시지', spec: '기능 명세서', request: '요청 문서' };
 
 // 화면 이미지가 없는 까닭. 그냥 비워 두면 빠뜨린 것인지 원래 없는 것인지 나중에 알 수 없다.
-export const NO_SHOT = { none: '화면이 없는 기능', same: '화면은 그대로이고 동작만 바뀜', absent: '이때는 없는 화면', blocked: '화면을 찍지 못함' };
+export const NO_SHOT = { none: '화면 없는 기능', same: '화면 동일 (동작만 변경)', absent: '해당 시점에 화면 없음', blocked: '화면 캡처 불가' };
 export const NO_SCREEN = '화면 없음';
 
 const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 500, rules: 50 };
@@ -36,7 +36,7 @@ class Checker {
 
   text(path, value, { max = 200, required = false } = {}) {
     if (value === undefined || value === null || value === '') {
-      if (required) this.fail(path, '값이 필요합니다');
+      if (required) this.fail(path, '필수 입력 항목입니다');
       return '';
     }
     if (typeof value !== 'string') {
@@ -44,8 +44,8 @@ class Checker {
       return '';
     }
     const trimmed = value.trim();
-    if (required && !trimmed) this.fail(path, '값이 필요합니다');
-    if (trimmed.length > max) this.fail(path, `${max}자를 넘을 수 없습니다 (현재 ${trimmed.length}자)`);
+    if (required && !trimmed) this.fail(path, '필수 입력 항목입니다');
+    if (trimmed.length > max) this.fail(path, `최대 ${max}자까지 입력할 수 있습니다 (현재 ${trimmed.length}자)`);
     return trimmed;
   }
 
@@ -56,7 +56,7 @@ class Checker {
       return [];
     }
     if (value.length > max) {
-      this.fail(path, `${max}개를 넘을 수 없습니다 (현재 ${value.length}개)`);
+      this.fail(path, `최대 ${max}개까지 입력할 수 있습니다 (현재 ${value.length}개)`);
       return [];
     }
     return value;
@@ -95,15 +95,15 @@ class Checker {
 const EMPTY_WORDS = /편리하게|편하게|효율적으로|적절히|적절한|원활하게|원활히|다양한|최적화/;
 function sentence(c, path, text) {
   if (!text) return;
-  if (!/다\.?$/.test(text)) c.fail(path, `"~한다"로 끝나는 문장으로 쓰세요 ("${text}")`);
+  if (!/다\.?$/.test(text)) c.fail(path, `"~한다"로 끝나는 문장으로 작성하세요 ("${text}")`);
   const word = EMPTY_WORDS.exec(text)?.[0];
-  if (word) c.fail(path, `"${word}"만으로는 맞는지 확인할 수 없습니다. 화면에서 볼 수 있는 동작으로 쓰세요 ("${text}")`);
+  if (word) c.fail(path, `"${word}"처럼 모호한 표현은 사용할 수 없습니다. 화면에서 확인할 수 있는 구체적인 동작으로 작성하세요 ("${text}")`);
 }
 
 function readSpecPatch(c, path, value) {
   const source = c.object(path, value);
   if (!Number.isInteger(source.baseRev) || source.baseRev < 0) {
-    c.fail(`${path}.baseRev`, '내려받은 명세서의 rev 숫자가 필요합니다 (명세서가 없으면 0)');
+    c.fail(`${path}.baseRev`, '현재 명세서의 판 번호(rev)가 필요합니다 (명세서가 없으면 0)');
   }
   const upsert = c.list(`${path}.upsert`, source.upsert, LIMIT.features).map((raw, i) => {
     const at = `${path}.upsert[${i}]`;
@@ -118,23 +118,23 @@ function readSpecPatch(c, path, value) {
     sentence(c, `${at}.description`, out.description);
     if (isNew || f.screen !== undefined) {
       out.screen = c.text(`${at}.screen`, f.screen, { max: 300 });
-      if (!out.screen) c.fail(`${at}.screen`, '메뉴를 따라가는 화면 위치가 필요합니다. 예: 주문 > 주문 등록. 화면이 없는 기능이면 "화면 없음"으로 적으세요');
+      if (!out.screen) c.fail(`${at}.screen`, '메뉴 기준의 화면 위치를 입력하세요 (예: 주문 > 주문 등록). 화면이 없는 기능은 "화면 없음"으로 입력하세요');
     }
     if (isNew || f.rules !== undefined) {
       out.rules = c.list(`${at}.rules`, f.rules, LIMIT.rules)
         .map((rule, r) => c.text(`${at}.rules[${r}]`, rule, { max: 500, required: true }));
-      if (!out.rules.length) c.fail(`${at}.rules`, '규칙이 하나 이상 필요합니다. 필수 입력, 제한, 저장한 뒤의 동작처럼 확인할 수 있는 것을 적으세요');
+      if (!out.rules.length) c.fail(`${at}.rules`, '규칙을 1개 이상 입력하세요. 필수 입력, 입력 제한, 저장 후 동작처럼 확인할 수 있는 기준을 작성하세요');
       out.rules.forEach((rule, r) => sentence(c, `${at}.rules[${r}]`, rule));
-      if (new Set(out.rules).size !== out.rules.length) c.fail(`${at}.rules`, '같은 규칙이 두 번 있습니다');
+      if (new Set(out.rules).size !== out.rules.length) c.fail(`${at}.rules`, '중복된 규칙이 있습니다');
     }
     // 이 기능의 화면 사진. 쓰는 쪽에서는 파일 경로이고, 서버에 올릴 때 이미지 번호로 바뀐다.
     if (f.image !== undefined && f.image !== null) out.image = c.text(`${at}.image`, f.image, { max: 1000 });
     return out;
   });
   const titles = upsert.filter((f) => f.group && f.name).map((f) => `${f.group} > ${f.name}`);
-  for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) c.fail(`${path}.upsert`, `같은 기능이 두 번 있습니다: ${title}`);
+  for (const title of new Set(titles.filter((t, i) => titles.indexOf(t) !== i))) c.fail(`${path}.upsert`, `중복된 기능이 있습니다: ${title}`);
   const tempIds = upsert.map((f) => f.tempId).filter(Boolean);
-  if (new Set(tempIds).size !== tempIds.length) c.fail(`${path}.upsert`, 'tempId가 중복됩니다');
+  if (new Set(tempIds).size !== tempIds.length) c.fail(`${path}.upsert`, '중복된 tempId가 있습니다');
   return {
     baseRev: source.baseRev,
     note: c.text(`${path}.note`, source.note, { max: 500, required: true }),
@@ -154,14 +154,14 @@ function readSide(c, path, value) {
     noShotWhy: '',
   };
   if (side.image) return side;
-  if (!side.note) { c.fail(`${path}.note`, '화면 이미지가 없으면 그때 어떻게 동작했는지 글로 적어야 합니다'); return side; }
+  if (!side.note) { c.fail(`${path}.note`, '화면 이미지가 없을 때는 당시 동작 방식을 글로 설명해야 합니다'); return side; }
   if (!Object.hasOwn(NO_SHOT, source.noShot ?? '')) {
-    c.fail(`${path}.noShot`, `이미지가 없는 까닭이 필요합니다: ${Object.entries(NO_SHOT).map(([k, v]) => `${k}(${v})`).join(', ')}`);
+    c.fail(`${path}.noShot`, `화면 이미지가 없는 사유를 입력하세요: ${Object.entries(NO_SHOT).map(([k, v]) => `${k}(${v})`).join(', ')}`);
     return side;
   }
   side.noShot = source.noShot;
   side.noShotWhy = c.text(`${path}.noShotWhy`, source.noShotWhy, { max: 500 });
-  if (side.noShot === 'blocked' && side.noShotWhy.length < 10) c.fail(`${path}.noShotWhy`, '무엇 때문에 찍지 못했는지 적으세요. 예: 표 부품의 사용 기간이 끝나 화면이 열리지 않음');
+  if (side.noShot === 'blocked' && side.noShotWhy.length < 10) c.fail(`${path}.noShotWhy`, '화면 캡처가 불가능한 구체적인 사유를 입력하세요 (예: 표 기능의 사용 기간이 만료되어 화면이 열리지 않음)');
   return side;
 }
 
@@ -196,28 +196,28 @@ function readChange(c, path, raw) {
     }),
   };
 
-  if (!change.items.length) c.fail(`${path}.items`, '변경 항목이 하나 이상 필요합니다');
+  if (!change.items.length) c.fail(`${path}.items`, '변경 항목을 1개 이상 입력하세요');
   if (change.kind !== 'new' && !change.before.image && !change.before.note) {
-    c.fail(`${path}.before`, '변경 전 화면(image)이나 설명(note)이 필요합니다. 신규 기능이면 kind를 new로 하세요');
+    c.fail(`${path}.before`, '변경 전 화면 이미지(image) 또는 동작 설명(note)이 필요합니다. 신규 기능이면 kind를 new로 지정하세요');
   }
   if (change.kind !== 'remove' && !change.after.image && !change.after.note) {
-    c.fail(`${path}.after`, '변경 후 화면(image)이나 설명(note)이 필요합니다. 삭제된 기능이면 kind를 remove로 하세요');
+    c.fail(`${path}.after`, '변경 후 화면 이미지(image) 또는 동작 설명(note)이 필요합니다. 삭제된 기능이면 kind를 remove로 지정하세요');
   }
   for (const [which, other] of [['before', 'after'], ['after', 'before']]) {
-    if (change[which].noShot === 'same' && change[other].image) c.fail(`${path}.${which}.noShot`, '한쪽 화면만 있습니다. 화면이 그대로라면(same) 양쪽 모두 글로 적고, 찍지 못했다면 blocked로 하세요');
+    if (change[which].noShot === 'same' && change[other].image) c.fail(`${path}.${which}.noShot`, '한쪽에만 화면 이미지가 있습니다. 화면 변경이 없다면(same) 양쪽 모두 글로 설명하고, 캡처할 수 없다면 blocked로 지정하세요');
   }
   change.items.forEach((item, i) => {
     const at = `${path}.items[${i}]`;
-    if (item.before && !change.before.image) c.fail(`${at}.before`, '변경 전 이미지가 없는데 위치가 지정됐습니다');
-    if (item.after && !change.after.image) c.fail(`${at}.after`, '변경 후 이미지가 없는데 위치가 지정됐습니다');
+    if (item.before && !change.before.image) c.fail(`${at}.before`, '변경 전 이미지가 없는데 표시 위치가 지정되었습니다');
+    if (item.after && !change.after.image) c.fail(`${at}.after`, '변경 후 이미지가 없는데 표시 위치가 지정되었습니다');
     if ((change.before.image || change.after.image) && !item.before && !item.after) {
-      c.fail(at, `${i + 1}번의 위치가 어느 화면에도 없습니다. shot의 --mark ${i + 1}=... 로 표시하거나 before/after 좌표를 넣으세요`);
+      c.fail(at, `${i + 1}번 항목의 표시 위치가 어느 화면에도 없습니다. shot 명령의 --mark ${i + 1}=... 옵션으로 표시하거나 before/after 좌표를 입력하세요`);
     }
     if (item.why && isVague(item.why)) {
-      c.fail(`${at}.why`, `왜 바꿨는지 알 수 없는 답입니다 ("${item.why}"). 누가 어떤 불편을 겪었는지 개발자에게 다시 물어보세요`);
+      c.fail(`${at}.why`, `변경 사유가 구체적이지 않습니다 ("${item.why}"). 누가 어떤 불편을 겪었는지 개발자에게 다시 확인하세요`);
     }
     if (item.specStatus === 'mismatch' && !item.specNote) {
-      c.fail(`${at}.specNote`, '명세와 다르다면 무엇이 다른지 적어야 합니다');
+      c.fail(`${at}.specNote`, '명세 불일치인 경우 어떤 부분이 다른지 입력해야 합니다');
     }
   });
   return change;
@@ -270,7 +270,7 @@ export function validateSubmission(raw) {
   };
 
   const hasContent = value.changes.length || value.excluded.length;
-  if (hasContent && !value.version) c.fail('version', '버전이 필요합니다');
+  if (hasContent && !value.version) c.fail('version', '버전을 입력하세요');
   if (!hasContent && !value.spec && !value.repo.to) c.fail('문서', '등록할 내용이 없습니다');
 
   // '명세 개정'이라고 적었으면 실제로 그 기능의 명세가 이번 문서에서 바뀌어야 한다.
@@ -280,7 +280,7 @@ export function validateSubmission(raw) {
   ].filter(Boolean));
   value.changes.forEach((change, i) => {
     if (change.items.some((item) => item.specStatus === 'updated') && !touched.has(change.feature)) {
-      c.fail(`changes[${i}]`, `명세 개정(updated)으로 표시했지만 spec에 ${change.feature}의 수정 내용이 없습니다`);
+      c.fail(`changes[${i}]`, `명세 반영(updated)으로 표시했지만 spec에 ${change.feature}의 수정 내용이 없습니다`);
     }
   });
 
@@ -293,7 +293,7 @@ export function validateSubmission(raw) {
   if (uncovered.length) {
     const shown = uncovered.slice(0, 30).map((file) => `\n    - ${file}`).join('');
     const more = uncovered.length > 30 ? `\n    … 외 ${uncovered.length - 30}개` : '';
-    c.fail('대조 누락', `기능에 연결되지도, 제외 사유가 적히지도 않은 파일이 ${uncovered.length}개 있습니다${shown}${more}`);
+    c.fail('대조 누락', `기능에 연결되지 않았고 제외 사유도 없는 파일이 ${uncovered.length}개 있습니다${shown}${more}`);
   }
   return { errors: c.errors, value };
 }

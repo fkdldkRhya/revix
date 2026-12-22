@@ -128,7 +128,7 @@ test('사용량을 기록하고, 월 한도를 넘길 요청은 보내지 않는
   await call('lee', 'POST', '/api/ask', { question: '단가 수정' });
   const info = (await call('admin', 'GET', '/api/ai')).body;
   assert.equal(info.spent.toFixed(4), '0.0140');
-  assert.deepEqual([info.usage[0].user, info.usage[0].purpose, info.usage[0].count], ['이서연', '질문으로 찾기', 1]);
+  assert.deepEqual([info.usage[0].user, info.usage[0].purpose, info.usage[0].count], ['이서연', '질문 검색', 1]);
   db.run('UPDATE ai_usage SET cost = 29.9');
   seen = [];
   assert.equal((await call('lee', 'POST', '/api/ask', { question: '단가 수정' })).status, 429);

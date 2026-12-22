@@ -13,7 +13,7 @@ const OPENED = join(HOME, 'browser.json');
 
 async function launch({ headless, keep = false, url = 'about:blank' }) {
   const program = browserPath();
-  if (!program) throw new Error('캡처에 쓸 Chrome이나 Edge가 없습니다. doctor --install 을 실행하면 캡처용 브라우저를 받습니다');
+  if (!program) throw new Error('캡처에 사용할 Chrome 또는 Edge가 없습니다. doctor --install 을 실행해 캡처용 브라우저를 설치하세요');
   const profile = keep ? PROFILE : `${PROFILE}-headless-${process.pid}`;
   await mkdir(profile, { recursive: true });
   await chmod(profile, 0o700);
@@ -34,7 +34,7 @@ async function launch({ headless, keep = false, url = 'about:blank' }) {
     await sleep(100);
   }
   child.kill();
-  throw new Error('브라우저가 시작되지 않았습니다. 전용 창이 이미 떠 있다면 닫고 다시 시도하세요');
+  throw new Error('브라우저를 시작하지 못했습니다. 전용 브라우저 창이 이미 열려 있다면 닫고 다시 시도하세요');
 }
 
 async function connect(port) {
@@ -94,7 +94,7 @@ async function opened() {
 async function visit(page, url) {
   const loaded = page.once('Page.loadEventFired');
   const { errorText } = await page.send('Page.navigate', { url });
-  if (errorText) throw new Error(`${url} 을 열지 못했습니다 (${errorText}). 개발 서버가 떠 있는지 확인하세요`);
+  if (errorText) throw new Error(`${url} 페이지를 열지 못했습니다 (${errorText}). 개발 서버가 실행 중인지 확인하세요`);
   // 먼저 열렸는데도 남은 시간만큼 명령이 끝나지 않는 일이 없게 한다(ref: false).
   await Promise.race([loaded, sleep(20000, undefined, { ref: false })]);
   await sleep(1000);
@@ -189,7 +189,7 @@ function measure(marks, clip, full, pad) {
   const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height }; };
   if (clip) {
     const el = window.__revixFind(clip);
-    if (!el) throw new Error(`자를 영역을 찾지 못했습니다: ${clip}`);
+    if (!el) throw new Error(`캡처 영역을 찾지 못했습니다: ${clip}`);
     const r = rect(el);
     const x = Math.max(0, r.x - pad); const y = Math.max(0, r.y - pad);
     area = { x, y, w: r.x + r.w + pad - x, h: r.y + r.h + pad - y };
@@ -201,7 +201,7 @@ function measure(marks, clip, full, pad) {
     const r = el && rect(el);
     const left = r && Math.max(r.x, area.x); const top = r && Math.max(r.y, area.y);
     const right = r && Math.min(r.x + r.w, area.x + area.w); const bottom = r && Math.min(r.y + r.h, area.y + area.h);
-    if (!r || right <= left || bottom <= top) { missing.push(`${n}번 ${selector}${r ? ' (찍힌 영역 밖)' : ''}`); continue; }
+    if (!r || right <= left || bottom <= top) { missing.push(`${n}번 ${selector}${r ? ' (캡처 영역 밖)' : ''}`); continue; }
     boxes[n] = { x: ((left - area.x) / area.w) * 100, y: ((top - area.y) / area.h) * 100, w: ((right - left) / area.w) * 100, h: ((bottom - top) / area.h) * 100 };
   }
   return { area, boxes, missing };
@@ -234,9 +234,9 @@ function inspect() {
 async function troubles(page, errors) {
   const seen = await page.run(inspect);
   return { seen, list: [
-    ...(seen.status >= 400 ? [`서버가 ${seen.status} 오류로 답했습니다`] : []),
-    ...(seen.overlay ? [`화면에 뜬 오류: ${seen.overlay}`] : []),
-    ...(!seen.text && !seen.overlay ? ['화면에 글자가 하나도 없습니다'] : []),
+    ...(seen.status >= 400 ? [`서버에서 ${seen.status} 오류가 발생했습니다`] : []),
+    ...(seen.overlay ? [`화면에 표시된 오류: ${seen.overlay}`] : []),
+    ...(!seen.text && !seen.overlay ? ['화면에 표시된 내용이 없습니다'] : []),
     ...[...new Set(errors)].slice(0, 3).map((e) => `실행 중 오류: ${e}`),
   ] };
 }
@@ -251,12 +251,12 @@ async function runStep(page, step) {
   const [, name] = /^env:([A-Za-z_]\w*)$/.exec(value ?? '') ?? [];
   if (name) {
     value = process.env[name];
-    if (!value) throw new Error(`환경변수 ${name} 이 비어 있습니다`);
+    if (!value) throw new Error(`환경변수 ${name} 값이 비어 있습니다`);
   }
   // 화면이 넘어가는 중이면 앞서 심은 함수가 사라지므로 매번 다시 심는다.
   const ready = async () => { await page.run(installFinder); return page.run(exists, selector); };
   for (let i = 0; !(await ready().catch(() => false)); i++) {
-    if (i >= 50) throw new Error(`10초 안에 나타나지 않았습니다: ${selector}`);
+    if (i >= 50) throw new Error(`10초 안에 요소가 나타나지 않았습니다: ${selector}`);
     await sleep(200);
   }
   if (kind !== 'wait') {
@@ -277,7 +277,7 @@ async function capture(page, area) {
 // out 이미지 옆에 번호 위치(out.json)와, 확인용으로 번호를 그려 넣은 이미지(out.marked.png)를 함께 남긴다.
 export async function takeShot({ url, out, marks = {}, boxes: given, steps = [], masks = [], clip, full, pad = 16, width = 1440, height = 900 }) {
   const port = given ? null : (await opened())?.port;
-  if (!url && !port) throw new Error('--url이 필요합니다. 로그인한 브라우저의 지금 화면을 찍으려면 먼저 browser 명령을 실행하세요');
+  if (!url && !port) throw new Error('--url 옵션이 필요합니다. 로그인된 브라우저의 현재 화면을 캡처하려면 먼저 browser 명령을 실행하세요');
   const browser = port ? null : await launch({ headless: true });
   let page;
   const errors = [];
@@ -308,8 +308,8 @@ export async function takeShot({ url, out, marks = {}, boxes: given, steps = [],
     if (!found) throw error;
     const failed = `${base}.failed.png`;
     const shot = await page.send('Page.captureScreenshot', { format: 'png' }).then(({ data }) => writeFile(failed, Buffer.from(data, 'base64'))).then(() => true, () => false);
-    throw new Error([error.message, `  열려 있던 화면: ${found.seen.title || '(제목 없음)'} ${found.seen.url}`, ...found.list.map((t) => `  ${t}`),
-      ...(!found.list.length && found.seen.text ? [`  보이던 글자: ${found.seen.text}`] : []), ...(shot ? [`  그때 화면: ${failed}`] : [])].join('\n'), { cause: error });
+    throw new Error([error.message, `  당시 열린 화면: ${found.seen.title || '(제목 없음)'} ${found.seen.url}`, ...found.list.map((t) => `  ${t}`),
+      ...(!found.list.length && found.seen.text ? [`  화면에 표시된 내용: ${found.seen.text}`] : []), ...(shot ? [`  실패 시점 화면: ${failed}`] : [])].join('\n'), { cause: error });
   } finally {
     if (page && port) await page.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     if (browser && page) await page.send('Browser.close').catch(() => {});

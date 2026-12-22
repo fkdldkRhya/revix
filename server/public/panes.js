@@ -18,7 +18,7 @@ export function splitter({ label, axis = 'x', get, set, limits, step = 24, reset
     done?.();
   };
   const el = h('div', {
-    class: `splitter ${axis}`, role: 'separator', tabindex: '0', 'aria-label': label, title: `${label} (끌어서 조절, 두 번 누르면 처음 크기)`,
+    class: `splitter ${axis}`, role: 'separator', tabindex: '0', 'aria-label': label, title: `${label} (끌어서 크기 조절, 두 번 클릭 시 초기화)`,
     'aria-orientation': axis === 'x' ? 'vertical' : 'horizontal', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '50',
     onpointerdown: (e) => {
       if (e.button !== 0) return;

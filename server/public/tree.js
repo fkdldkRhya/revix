@@ -9,7 +9,7 @@ export const treePane = el;
 export const kindTag = (kind) => h('span', { class: `kind ${kind}` }, KINDS[kind]);
 // 처리가 끝난 차이는 눈에 덜 띄게 둔다.
 export const mismatchTag = (c) => c.mismatches > 0 && (!c.review || c.review === 'open'
-  ? h('span', { class: 'status mismatch' }, '명세와 다름') : h('span', { class: 'status match' }, '차이 처리됨'));
+  ? h('span', { class: 'status mismatch' }, '명세 불일치') : h('span', { class: 'status match' }, '처리 완료'));
 
 function historyNodes() {
   const { projectId, kind, value } = route();
@@ -58,7 +58,7 @@ function historyNodes() {
       .map(([v, cs]) => branch(`v${v.id}`, null, v.name, cs.length, cs.map((c) => leaf(c, featureOf.get(c.feature).name)), `${base}/v/${v.id}`, kind === 'v' && Number(value) === v.id));
     if (specNode) nodes.unshift(specNode);
   }
-  return { keys, content: nodes.length ? h('ul', { class: 'nodes' }, nodes) : h('p', { class: 'empty' }, word ? '찾는 이력이 없습니다.' : '아직 등록된 이력이 없습니다.') };
+  return { keys, content: nodes.length ? h('ul', { class: 'nodes' }, nodes) : h('p', { class: 'empty' }, word ? '검색 결과가 없습니다.' : '등록된 이력이 없습니다.') };
 }
 
 function renderList() {
@@ -79,12 +79,12 @@ export function renderTree() {
     h('header', {},
       h('div', { class: 'split' }, h('div', { class: 'heading' }, openSideButton(), h('a', { class: 'icon-btn back', href: '#/', 'aria-label': '프로젝트 목록' }, icon('prev')), h('h1', {}, h('a', { href: `#/p/${projectId}` }, project.name))),
         canEdit(project) && iconButton('gear', '프로젝트 설정', () => projectDialog(project))),
-      h('p', { class: 'muted small' }, memberNames(project) ? `담당 ${memberNames(project)}` : '담당자 없음'),
+      h('p', { class: 'muted small' }, memberNames(project) ? `담당자: ${memberNames(project)}` : '담당자 없음'),
       h('a', { class: 'button spec-link', href: `#/p/${projectId}/spec`, 'aria-current': kind === 'spec' && 'page' }, icon('doc'), '기능 명세서',
         h('span', { class: 'muted small' }, state.history.specRev ? `${state.history.specRev}판` : '없음')),
       h('div', { class: 'split' }, segment([['feature', '기능별'], ['version', '버전별']], prefs.mode, (v) => { setPref('mode', v); renderTree(); }),
         keys.length > 0 && iconButton(allClosed ? 'unfold' : 'fold', allClosed ? '모두 펼치기' : '모두 접기', () => { setClosed(keys, !allClosed); renderTree(); })),
-      h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '이력 찾기', 'aria-label': '이력 찾기', value: state.treeFilter,
+      h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '이력 검색', 'aria-label': '이력 검색', value: state.treeFilter,
         oninput: (e) => { state.treeFilter = e.target.value; renderList(); } }))),
     h('div', { class: 'scroll' }, content));
   el.querySelector('.scroll').scrollTop = scroll;

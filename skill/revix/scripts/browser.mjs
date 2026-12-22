@@ -46,9 +46,9 @@ export async function downloadOfficial(name, target) {
   const list = await (await fetch(LIST, { signal: AbortSignal.timeout(20000) })).json();
   const { version, downloads } = list.channels.Stable;
   const url = downloads.chrome.find((d) => d.platform === name)?.url;
-  if (!url?.startsWith('https://storage.googleapis.com/chrome-for-testing-public/')) throw new Error(`${name}용 브라우저 주소를 찾지 못했습니다`);
+  if (!url?.startsWith('https://storage.googleapis.com/chrome-for-testing-public/')) throw new Error(`${name}용 브라우저 내려받기 주소를 찾지 못했습니다`);
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`브라우저를 받지 못했습니다 (${res.status})`);
+  if (!res.ok) throw new Error(`브라우저를 내려받지 못했습니다 (${res.status})`);
   await save(res, target);
   return version;
 }
@@ -56,7 +56,7 @@ export async function downloadOfficial(name, target) {
 // 사내 서버에 받아 둔 것이 있으면 그것을 쓰고, 없으면 Chrome 공식 배포처에서 받는다.
 export async function installBrowser(server) {
   const name = platform();
-  if (!name) throw new Error('이 PC에 맞는 설치 파일이 없습니다. Chrome이나 Edge를 직접 설치하세요');
+  if (!name) throw new Error('이 PC 환경을 지원하는 캡처용 브라우저가 없습니다. Chrome 또는 Edge를 직접 설치하세요');
   await mkdir(DIR, { recursive: true, mode: 0o700 });
   const zip = join(DIR, `${name}.zip`);
   let from = '사내 서버';
@@ -69,10 +69,10 @@ export async function installBrowser(server) {
     else if (process.platform === 'win32') execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', DIR]);
     else execFileSync('unzip', ['-q', '-o', zip, '-d', DIR]);
   } catch (error) {
-    throw new Error(`캡처용 브라우저를 설치하지 못했습니다 (${error.message}). 인터넷이 막힌 PC라면 서버 PC에서 npm run fetch-browser 를 실행해 두면 사내 서버에서 받을 수 있습니다. Chrome이나 Edge를 직접 설치해도 됩니다`);
+    throw new Error(`캡처용 브라우저를 설치하지 못했습니다 (${error.message}). 인터넷이 제한된 환경이라면 서버 PC에서 npm run fetch-browser를 실행해 두면 사내 서버에서 내려받을 수 있습니다. Chrome 또는 Edge를 직접 설치해도 됩니다`);
   } finally {
     await rm(zip, { force: true });
   }
-  if (!existsSync(installed())) throw new Error('설치 파일을 풀었지만 실행 파일이 없습니다');
+  if (!existsSync(installed())) throw new Error('압축을 풀었지만 브라우저 실행 파일을 찾을 수 없습니다');
   return { path: installed(), from };
 }

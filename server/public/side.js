@@ -22,9 +22,9 @@ const dragSource = (kind, id) => (kind === 'folder' && !isAdmin() ? {} : { dragg
 const folderMenu = (folder) => (e) => menu(e.currentTarget, [
   ['plus', '이 폴더에 프로젝트 추가', () => newProjectDialog(folder.id)],
   ['folderPlus', '하위 폴더 만들기', () => folderDialog(null, folder.id)],
-  ...(isAdmin() ? [['gear', '이름과 위치 바꾸기', () => folderDialog(folder)],
+  ...(isAdmin() ? [['gear', '폴더 수정', () => folderDialog(folder)],
     ['trash', '폴더 삭제', attempt(async () => {
-      if (!await confirmDialog('폴더 삭제', `'${folder.name}' 폴더를 지웁니다. 안에 있는 프로젝트와 폴더는 위 단계로 옮겨집니다.`, '삭제')) return;
+      if (!await confirmDialog('폴더 삭제', `'${folder.name}' 폴더를 삭제합니다. 폴더 안의 프로젝트와 하위 폴더는 상위 단계로 이동됩니다.`, '삭제')) return;
       await api('DELETE', `/folders/${folder.id}`);
       await hooks.reload();
     })]] : []),
@@ -57,7 +57,7 @@ function projectList() {
       .map(([u, list]) => branch(`u${u.id}`, u.name, 'user', list.map(row))),
     ...(shown.some((p) => !p.memberIds.length) ? [branch('u0', '담당자 없음', 'user', shown.filter((p) => !p.memberIds.length).map(row))] : [])];
   if (nodes.length) return h('ul', { class: 'nodes' }, nodes);
-  return h('p', { class: 'side-empty' }, state.projects.length ? '조건에 맞는 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.');
+  return h('p', { class: 'side-empty' }, state.projects.length ? '조건에 맞는 프로젝트가 없습니다.' : '등록된 프로젝트가 없습니다.');
 }
 
 // 검색하는 동안에는 목록만 바꾼다. 입력창까지 다시 그리면 한글 조합이 끊긴다.
@@ -71,7 +71,7 @@ const accountMenu = (e) => menu(e.currentTarget, [
   state.user.role === 'admin' && ['clock', '활동 기록', () => go('#/activity')],
   state.user.role === 'admin' && ['folder', '백업', () => go('#/backup')],
   state.user.role === 'admin' && ['gear', 'AI 설정', () => go('#/ai')],
-  ['download', '개발자 PC에 설치', installDialog],
+  ['download', '개발자 PC 스킬 설치', installDialog],
   ['out', '로그아웃', hooks.signOut],
 ]);
 
@@ -82,10 +82,10 @@ export function renderSide() {
     h('div', { class: 'side-top' }, h('a', { href: '#/', class: 'brand', 'aria-label': 'revix 첫 화면' }, logo()), iconButton('panel', '프로젝트 목록 접기', () => hooks.layout({ sideHidden: true }), { class: 'icon-btn fold' })),
     h('div', { class: 'side-tools' },
       h('div', { class: 'side-nav' }, [
-        ['', 'home', '최근 이력'], ['status', 'board', '현황판'], ['mismatch', 'diff', '명세와 다름', state.projects.reduce((n, p) => n + (p.archived ? 0 : p.openMismatches), 0)],
+        ['', 'home', '최근 이력'], ['status', 'board', '프로젝트 현황'], ['mismatch', 'diff', '명세 불일치', state.projects.reduce((n, p) => n + (p.archived ? 0 : p.openMismatches), 0)],
         ['reports', 'report', '보고서'], ['search', 'search', '전체 검색'],
       ].map(([to, name, label, count]) => h('a', { href: `#/${to}`, class: `row${to ? '' : ' home'}`, 'aria-current': !projectId && (page ?? '') === to && 'page' }, icon(name), h('span', { class: 'label' }, label), count > 0 && h('span', { class: 'count' }, String(count))))),
-      h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '프로젝트 찾기', 'aria-label': '프로젝트 찾기', value: state.projectFilter,
+      h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '프로젝트 검색', 'aria-label': '프로젝트 검색', value: state.projectFilter,
         oninput: (e) => { state.projectFilter = e.target.value; renderList(); } })),
       h('div', { class: 'split' },
         segment([['folder', '폴더'], ['user', '담당자']], prefs.groupBy, (v) => { setPref('groupBy', v); renderSide(); }),

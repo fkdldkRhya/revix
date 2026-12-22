@@ -66,7 +66,7 @@ const mac = {
 `);
   },
   unregister() { mac.stop(); rmSync(PLIST, { force: true }); },
-  note: '이 계정으로 로그인하면 자동으로 켜집니다. 정전 뒤에도 혼자 켜지게 하려면 시스템 설정에서 자동 로그인을 켜세요.\n서버가 켜져 있는 동안 Mac이 저절로 잠자기에 들어가지 않습니다(전원 연결 시).',
+  note: '이 계정으로 로그인하면 서버가 자동으로 시작됩니다. 정전 후에도 자동 시작되게 하려면 시스템 설정에서 자동 로그인을 켜세요.\n서버가 실행 중인 동안 Mac이 자동으로 잠자기 상태에 들어가지 않습니다 (전원 연결 시).',
 };
 
 const unitText = (s) => `"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', '$$$$')}"`;
@@ -77,7 +77,7 @@ const linux = {
   register() {
     const check = quiet('systemctl', ['--user', 'show-environment']);
     if (check.error || check.status !== 0) {
-      throw new Stop('이 PC에서는 systemd 사용자 서비스를 쓸 수 없어 자동 실행을 등록하지 못했습니다.\nsu나 sudo로 바꾼 계정이 아니라, 서버를 돌릴 계정으로 직접 로그인해서 실행하세요.\nsystemd가 없는 PC라면 "직접 실행"으로 켤 수 있습니다.');
+      throw new Stop('이 PC에서는 systemd 사용자 서비스를 사용할 수 없어 자동 실행을 등록하지 못했습니다.\nsu나 sudo로 전환한 계정이 아니라 서버를 실행할 계정으로 직접 로그인해 실행하세요.\nsystemd가 없는 환경에서는 "직접 실행" 메뉴를 이용하세요.');
     }
     mkdirSync(dirname(UNIT), { recursive: true });
     writeFileSync(UNIT, `[Unit]
@@ -98,9 +98,9 @@ WantedBy=default.target
     const user = userInfo().username;
     const lingering = quiet('loginctl', ['show-user', user, '-p', 'Linger']).stdout?.trim() === 'Linger=yes';
     if (!lingering && quiet('loginctl', ['enable-linger', user]).status !== 0) {
-      console.log('로그인하지 않아도 켜지게 하려면 관리자 권한이 필요합니다. 이 PC의 비밀번호를 물을 수 있습니다.');
+      console.log('로그인 없이 서버를 자동 시작하려면 관리자 권한이 필요합니다. 이 PC의 비밀번호를 입력해 주세요.');
       if (spawnSync('sudo', ['loginctl', 'enable-linger', user], { stdio: 'inherit' }).status !== 0) {
-        linux.warning = `아직 로그아웃하면 서버가 꺼집니다. 관리자에게 이 명령을 부탁하세요:\n  sudo loginctl enable-linger ${user}`;
+        linux.warning = `현재 상태에서는 로그아웃 시 서버가 종료됩니다. 시스템 관리자에게 아래 명령 실행을 요청하세요:\n  sudo loginctl enable-linger ${user}`;
       }
     }
   },
@@ -109,13 +109,13 @@ WantedBy=default.target
     rmSync(UNIT, { force: true });
     quiet('systemctl', ['--user', 'daemon-reload']);
   },
-  note: 'PC를 켜면 로그인하지 않아도 자동으로 켜집니다.\n다른 PC에서 접속되지 않으면 방화벽에서 포트를 여세요(ufw 또는 firewalld).',
+  note: 'PC를 켜면 로그인하지 않아도 서버가 자동으로 시작됩니다.\n다른 PC에서 접속되지 않으면 방화벽에서 해당 포트를 허용하세요 (ufw 또는 firewalld).',
 };
 
 const windowsTask = (action) => {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HOME, 'launcher', 'windows-task.ps1'),
     '-Action', action, '-Dir', HOME, '-Node', process.execPath, '-Port', String(settings().port)], { stdio: 'inherit' });
-  if (r.error || r.status !== 0) throw new Stop('Windows 작업 스케줄러 설정을 바꾸지 못했습니다. 관리자 권한을 묻는 창이 뜨면 "예"를 눌러 주세요.');
+  if (r.error || r.status !== 0) throw new Stop('Windows 작업 스케줄러를 설정하지 못했습니다. 관리자 권한 확인 창이 뜨면 "예"를 눌러 주세요.');
 };
 const windows = {
   registered: () => quiet('schtasks.exe', ['/Query', '/TN', 'revix-server']).status === 0,
@@ -123,7 +123,7 @@ const windows = {
   stop: () => { if (windows.registered()) windowsTask('stop'); },
   register: () => windowsTask('register'),
   unregister: () => { if (windows.registered()) windowsTask('unregister'); },
-  note: 'PC를 켜면 자동으로 켜집니다.\nWindows 설정의 전원 항목에서 절전 모드를 "안 함"으로 바꿔 주세요. 절전에 들어가면 다른 PC에서 접속할 수 없습니다.',
+  note: 'PC를 켜면 서버가 자동으로 시작됩니다.\nWindows 전원 설정에서 절전 모드를 "안 함"으로 변경해 주세요. 절전 모드에서는 다른 PC에서 접속할 수 없습니다.',
 };
 const os = MAC ? mac : WINDOWS ? windows : linux;
 
@@ -145,7 +145,7 @@ async function waitFor(check, seconds) {
   return false;
 }
 function needInstall() {
-  if (!os.registered()) throw new Stop('아직 설치하지 않았습니다. "설치"를 먼저 하세요.');
+  if (!os.registered()) throw new Stop('서버가 설치되어 있지 않습니다. 먼저 "설치"를 실행하세요.');
 }
 function addresses() {
   const { port } = settings();
@@ -154,13 +154,13 @@ function addresses() {
 }
 async function waitUntilUp() {
   if (await waitFor(alive, 30)) return;
-  throw new Stop(`서버가 30초 안에 켜지지 않았습니다. 기록을 확인하세요:\n  ${settings().log}`);
+  throw new Stop(`서버가 30초 내에 시작되지 않았습니다. 아래 로그를 확인하세요:\n  ${settings().log}`);
 }
 
 const commands = {
   async install() {
     const updating = os.registered();
-    if (updating) { console.log('이미 설치되어 있어 새 버전으로 바꿉니다. 기록은 그대로 둡니다.'); await os.stop(); }
+    if (updating) { console.log('이미 설치된 서버를 새 버전으로 갱신합니다. 기존 데이터는 그대로 유지됩니다.'); await os.stop(); }
     if (HERE !== HOME) {
       // 설치할 폴더에 설정이 아직 없으면 압축을 푼 폴더에 적어 둔 server.env 를 가져간다.
       mkdirSync(HOME, { recursive: true, mode: 0o700 });
@@ -169,10 +169,10 @@ const commands = {
     const { port, dataDir } = settings();
     if (!(await waitFor(() => portFree(port), 10))) {
       if (updating) await os.start();
-      throw new Stop(`${port}번 포트를 다른 프로그램이 쓰고 있습니다. revix를 창에서 직접 켜 두었다면 그 창을 닫고 다시 하세요.\n다른 번호를 쓰려면 ${ENV_FILE} 파일에 PORT=번호 를 적으세요.`);
+      throw new Stop(`${port}번 포트가 이미 사용 중입니다. revix를 직접 실행해 둔 창이 있다면 닫고 다시 시도하세요.\n다른 포트를 사용하려면 ${ENV_FILE} 파일에 PORT=번호 형식으로 입력하세요.`);
     }
     if (HERE !== HOME) {
-      console.log(`프로그램을 복사합니다: ${HOME}`);
+      console.log(`프로그램 파일을 복사합니다: ${HOME}`);
       for (const name of PROGRAM) {
         if (!existsSync(join(HERE, name))) continue;
         rmSync(join(HOME, name), { recursive: true, force: true });
@@ -180,7 +180,7 @@ const commands = {
       }
       // 설치 전에 압축을 푼 폴더에서 써 본 기록이 있으면 처음 한 번만 가져온다.
       if (existsSync(join(HERE, 'data', 'revix.db')) && !existsSync(join(dataDir, 'revix.db'))) {
-        console.log('이 폴더에서 쓰던 기록을 함께 옮깁니다.');
+        console.log('이 폴더의 기존 데이터를 함께 이전합니다.');
         cpSync(join(HERE, 'data'), dataDir, { recursive: true });
       }
     }
@@ -190,35 +190,35 @@ const commands = {
     // Windows는 권한을 한 번만 묻도록 등록하면서 함께 켠다.
     if (!WINDOWS) await os.start();
     await waitUntilUp();
-    console.log(`\n설치했습니다. 이 창을 닫아도 서버는 계속 실행됩니다.\n\n${addresses()}\n  설치 위치   ${HOME}\n\n${os.warning ?? os.note}`);
+    console.log(`\n설치를 완료했습니다. 이 창을 닫아도 서버는 계속 실행됩니다.\n\n${addresses()}\n  설치 경로   ${HOME}\n\n${os.warning ?? os.note}`);
     const url = `http://localhost:${port}`;
-    console.log(`\n처음이라면 이 PC에서 ${url} 을 열어 관리자 계정을 만드세요.`);
+    console.log(`\n처음 설치하셨다면 이 PC의 브라우저에서 ${url} 으로 접속해 관리자 계정을 생성하세요.`);
     if (MAC) quiet('open', [url]);
     else if (WINDOWS) quiet('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
-    else console.log(`화면이 없는 서버라면 관리자 PC에서 아래 명령을 실행해 둔 채 ${url} 을 여세요.\n  ssh -L ${port}:localhost:${port} ${userInfo().username}@서버주소`);
+    else console.log(`화면이 없는 서버라면 관리자 PC에서 아래 명령을 실행한 상태로 ${url} 에 접속하세요.\n  ssh -L ${port}:localhost:${port} ${userInfo().username}@서버주소`);
   },
   async start() {
     needInstall();
-    if (await alive()) { console.log(`이미 켜져 있습니다.\n\n${addresses()}`); return; }
+    if (await alive()) { console.log(`서버가 이미 실행 중입니다.\n\n${addresses()}`); return; }
     await os.start();
     await waitUntilUp();
-    console.log(`켰습니다.\n\n${addresses()}`);
+    console.log(`서버를 시작했습니다.\n\n${addresses()}`);
   },
   async stop() {
     needInstall();
     await os.stop();
-    if (!(await waitFor(async () => !(await alive()), 10))) throw new Stop('서버가 아직 켜져 있습니다. 다른 창에서 직접 켠 서버라면 그 창을 닫으세요.');
-    console.log('껐습니다. 다시 켜거나 PC를 다시 켜면 실행됩니다.');
+    if (!(await waitFor(async () => !(await alive()), 10))) throw new Stop('서버가 아직 실행 중입니다. 다른 창에서 직접 실행한 경우 해당 창을 닫으세요.');
+    console.log('서버를 종료했습니다. 다시 시작하거나 PC를 다시 켜면 실행됩니다.');
   },
   async restart() { await commands.stop(); await commands.start(); },
   async status() {
     const { log } = settings();
-    console.log(`자동 실행  ${os.registered() ? '등록됨' : '등록 안 됨'}\n서버       ${(await alive()) ? '켜져 있음' : '꺼져 있음'}\n${addresses()}\n  기록        ${log}`);
+    console.log(`자동 실행  ${os.registered() ? '등록됨' : '미등록'}\n서버 상태  ${(await alive()) ? '실행 중' : '중지됨'}\n${addresses()}\n  로그 파일   ${log}`);
   },
   async uninstall() {
     needInstall();
     await os.unregister();
-    console.log(`자동 실행을 없애고 서버를 껐습니다. 등록된 이력은 지우지 않았습니다:\n  ${settings().dataDir}\n모두 지우려면 이 폴더를 직접 지우세요: ${HOME}`);
+    console.log(`자동 실행을 해제하고 서버를 종료했습니다. 저장된 데이터는 삭제하지 않았습니다:\n  ${settings().dataDir}\n완전히 삭제하려면 아래 폴더를 직접 지우세요: ${HOME}`);
   },
   // 자동 실행이 부르는 명령. 화면이 없으므로 출력은 파일에 남긴다.
   async run() {
@@ -245,8 +245,8 @@ const server = (...args) => {
   spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(base, 'server/index.mjs'), ...args], { cwd: base, stdio: 'inherit' });
 };
 commands.foreground = async () => {
-  if (await alive()) throw new Stop('서버가 이미 켜져 있습니다.');
-  console.log('이 창을 닫거나 Ctrl+C를 누르면 서버가 꺼집니다.\n');
+  if (await alive()) throw new Stop('서버가 이미 실행 중입니다.');
+  console.log('이 창을 닫거나 Ctrl+C를 누르면 서버가 종료됩니다.\n');
   server();
 };
 commands['reset-admin-password'] = () => server('reset-admin-password');
@@ -254,9 +254,9 @@ commands['set-ai-key'] = () => server('set-ai-key');
 commands['fetch-browser'] = () => server('fetch-browser');
 
 const MENU = [
-  ['install', '설치 (PC를 켤 때 자동 실행, 새 버전으로 바꿀 때도)'], ['start', '서버 켜기'], ['stop', '서버 끄기'], ['restart', '서버 다시 켜기'], ['status', '상태와 주소 보기'],
-  ['uninstall', '자동 실행 없애기 (이력은 남김)'], ['foreground', '설치하지 않고 직접 실행'],
-  ['reset-admin-password', '관리자 비밀번호 초기화'], ['set-ai-key', 'AI 키 저장'],
+  ['install', '설치 및 버전 갱신 (PC 시작 시 자동 실행)'], ['start', '서버 시작'], ['stop', '서버 종료'], ['restart', '서버 재시작'], ['status', '서버 상태 및 주소 확인'],
+  ['uninstall', '자동 실행 해제 (데이터 유지)'], ['foreground', '설치 없이 직접 실행'],
+  ['reset-admin-password', '관리자 비밀번호 초기화'], ['set-ai-key', 'AI API 키 설정'],
 ];
 async function menu() {
   console.log(`\nrevix 서버\n\n${MENU.map(([, label], i) => `  ${String(i + 1).padStart(2)}. ${label}`).join('\n')}\n`);
@@ -269,7 +269,7 @@ async function menu() {
 
 const name = process.argv[2] ?? await menu();
 if (!Object.hasOwn(commands, name ?? '')) {
-  console.error(`쓸 수 있는 명령: ${Object.keys(commands).filter((c) => c !== 'run').join(', ')}`);
+  console.error(`사용 가능한 명령: ${Object.keys(commands).filter((c) => c !== 'run').join(', ')}`);
   process.exit(1);
 }
 try {

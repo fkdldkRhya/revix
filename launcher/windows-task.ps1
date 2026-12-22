@@ -34,7 +34,7 @@ try {
         # 회사 계정 정책이 막으면 로그인할 때 실행하는 방식으로 바꾼다.
         $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $Name -Action $Run -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $User) -Principal $Principal -Settings $Options -Force | Out-Null
-        $Notice = '이 계정은 로그인한 뒤에만 자동 실행할 수 있습니다. 로그인하면 서버 창이 뜨며, 그 창을 닫으면 서버가 꺼집니다.'
+        $Notice = '이 계정은 로그인한 뒤에만 자동 실행할 수 있습니다. 로그인 시 서버 창이 열리며, 해당 창을 닫으면 서버가 종료됩니다.'
         Set-Content -LiteralPath $ErrorFile -Encoding UTF8 -Value $Notice
         Write-Host $Notice
       }

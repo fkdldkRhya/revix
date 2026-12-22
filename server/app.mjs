@@ -49,7 +49,7 @@ async function readBody(req, limit) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw new HttpError(413, `${Math.round(limit / 1024 / 1024)}MB를 넘는 내용은 받을 수 없습니다`);
+    if (size > limit) throw new HttpError(413, `요청 크기는 ${Math.round(limit / 1024 / 1024)}MB를 초과할 수 없습니다`);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -127,8 +127,8 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       return { user: authenticate(req) ?? null, setup, canSetup: setup && fromServerPc(req) };
     }],
     ['POST', /^\/api\/setup$/, 'public', async ({ req, res }) => {
-      if (!needsSetup(db)) throw new HttpError(409, '관리자 계정이 이미 있습니다');
-      if (!fromServerPc(req) || req.headers['x-revix'] !== '1') throw new HttpError(403, '관리자 계정은 서버 PC의 브라우저에서만 만들 수 있습니다');
+      if (!needsSetup(db)) throw new HttpError(409, '관리자 계정이 이미 존재합니다');
+      if (!fromServerPc(req) || req.headers['x-revix'] !== '1') throw new HttpError(403, '관리자 계정은 서버 PC의 브라우저에서만 생성할 수 있습니다');
       const user = await store.setup(await readJson(req));
       console.log(`[관리자 계정 생성] ${user.name} (${user.loginId})`);
       openSession(res, user.id, 'web');
@@ -142,11 +142,11 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       const id = loginId.trim().toLowerCase();
       const ip = req.socket.remoteAddress;
       const rules = [[`pair:${ip}:${id}`, 8], [`ip:${ip}`, 40], [`id:${id}`, 50]];
-      if (!limiter.take(rules)) throw new HttpError(429, '로그인에 여러 번 실패해 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
+      if (!limiter.take(rules)) throw new HttpError(429, '로그인에 여러 번 실패해 잠시 제한되었습니다. 5분 후 다시 시도하세요');
       const row = db.get('SELECT * FROM users WHERE login_id = ? AND active = 1', id);
       if (!(await verifyPassword(password, row?.password_hash))) {
         console.warn(`[로그인 실패] ${ip}`);
-        throw new HttpError(401, '아이디나 비밀번호가 맞지 않습니다');
+        throw new HttpError(401, '아이디 또는 비밀번호가 일치하지 않습니다');
       }
       limiter.undo(rules);
       limiter.clear(rules[0][0]);
@@ -155,7 +155,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
         openSession(res, row.id, 'web');
         return { user };
       }
-      if (user.mustChange) throw new HttpError(403, '첫 비밀번호를 아직 바꾸지 않았습니다. 웹 화면에 로그인해 새 비밀번호를 정한 뒤 다시 시도하세요');
+      if (user.mustChange) throw new HttpError(403, '임시 비밀번호를 아직 변경하지 않았습니다. 웹에서 로그인해 새 비밀번호를 설정한 뒤 다시 시도하세요');
       return { user, token: openSession(res, row.id, 'cli') };
     }],
     ['POST', /^\/api\/logout$/, 'self', ({ req, res }) => {
@@ -167,13 +167,13 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['POST', /^\/api\/password$/, 'self', async ({ req, user }) => {
       const { current, next } = await readJson(req);
       const rules = [[`password:${user.id}`, 8]];
-      if (!limiter.take(rules)) throw new HttpError(429, '여러 번 틀려 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
+      if (!limiter.take(rules)) throw new HttpError(429, '입력이 여러 번 틀려 잠시 제한되었습니다. 5분 후 다시 시도하세요');
       const row = db.get('SELECT password_hash FROM users WHERE id = ?', user.id);
       if (typeof current !== 'string' || current.length > 200 || !(await verifyPassword(current, row.password_hash))) {
-        throw new HttpError(400, '지금 비밀번호가 맞지 않습니다');
+        throw new HttpError(400, '현재 비밀번호가 일치하지 않습니다');
       }
       limiter.undo(rules);
-      if (checkPassword(next, user.loginId) === current) throw new HttpError(400, '지금과 다른 비밀번호를 정하세요');
+      if (checkPassword(next, user.loginId) === current) throw new HttpError(400, '현재 비밀번호와 다른 비밀번호를 입력하세요');
       db.run('UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?', await hashPassword(next), user.id);
       db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, hashToken(sessionToken(req)));
       return { ok: true };
@@ -208,7 +208,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['PUT', /^\/api\/images$/, 'user', async ({ req, user }) => {
       const body = await readBody(req, MAX_IMAGE);
       const type = imageType(body);
-      if (!type) throw new HttpError(415, 'PNG, JPEG, WebP 이미지만 올릴 수 있습니다');
+      if (!type) throw new HttpError(415, 'PNG, JPEG, WebP 형식의 이미지만 업로드할 수 있습니다');
       const id = createHash('sha256').update(body).digest('hex');
       // 이미 있는 이미지를 다시 올리면 본 날짜를 새로 적어, 곧 등록될 이미지가 정리에 걸리지 않게 한다.
       // 올린 날짜는 그대로 둔다. 남이 다시 올렸다고 처음 올린 사람의 하루 한도가 줄면 안 된다.
@@ -216,7 +216,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       const { n } = db.get('SELECT COUNT(*) AS n FROM images WHERE uploaded_by = ? AND created_at > ?', user.id, new Date(Date.now() - DAY).toISOString());
       // 파일을 쓰는 동안 들어온 요청도 세도록, 쓰기 전에 먼저 자리를 잡는다.
       const pending = uploading.get(user.id) ?? 0;
-      if (n + pending >= IMAGES_PER_DAY) throw new HttpError(429, `하루에 올릴 수 있는 이미지(${IMAGES_PER_DAY}장)를 넘었습니다. 내일 다시 시도하거나 관리자에게 알리세요`);
+      if (n + pending >= IMAGES_PER_DAY) throw new HttpError(429, `일일 이미지 업로드 한도(${IMAGES_PER_DAY}장)를 초과했습니다. 내일 다시 시도하거나 관리자에게 문의하세요`);
       uploading.set(user.id, pending + 1);
       try {
         const temp = join(images, `${id}.${randomBytes(4).toString('hex')}.tmp`);
@@ -300,13 +300,13 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['GET', /^\/skill\/browser\/([\w-]+)\.zip$/, 'public', async ({ res, params }) => {
       const file = join(dataDir, 'browsers', `${params[0]}.zip`);
       const size = Object.hasOwn(PLATFORMS, params[0]) && (await stat(file).catch(() => null))?.size;
-      if (!size) throw new HttpError(404, '받아 둔 브라우저가 없습니다');
+      if (!size) throw new HttpError(404, '서버에 준비된 캡처용 브라우저가 없습니다');
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': size });
       await pipeline(createReadStream(file), res).catch(() => {});
     }],
     ['GET', /^\/skill\/files\/(.+)$/, 'public', async ({ res, params }) => {
       const file = (await readSkill()).files.find((f) => f.path === params[0]);
-      if (!file) throw new HttpError(404, '없는 파일입니다');
+      if (!file) throw new HttpError(404, '파일을 찾을 수 없습니다');
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(file.content);
     }],
     ['GET', /^\/install\.(sh|ps1)$/, 'public', async ({ req, res, params }) => {
@@ -330,13 +330,13 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       if (!match) continue;
       const user = access === 'public' ? undefined : authenticate(req);
       if (access !== 'public' && !user) throw new HttpError(401, '로그인이 필요합니다');
-      if (user?.mustChange && access !== 'self') throw new HttpError(403, '새 비밀번호를 먼저 정하세요');
-      if (access === 'admin' && user.role !== 'admin') throw new HttpError(403, '관리자만 할 수 있습니다');
+      if (user?.mustChange && access !== 'self') throw new HttpError(403, '새 비밀번호를 먼저 설정하세요');
+      if (access === 'admin' && user.role !== 'admin') throw new HttpError(403, '관리자 권한이 필요합니다');
       const result = await handler({ req, res, user, params: match.slice(1), query: url.searchParams });
       if (result !== undefined) sendJson(res, 200, result);
       return;
     }
-    throw new HttpError(404, '없는 주소입니다');
+    throw new HttpError(404, '요청한 경로를 찾을 수 없습니다');
   }
 
   function sendJson(res, status, body) {
@@ -373,7 +373,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       if (!req.complete) res.setHeader('Connection', 'close');
       return error instanceof HttpError
         ? sendJson(res, error.status, { error: error.message, ...error.extra })
-        : sendJson(res, 500, { error: '서버에서 처리하지 못했습니다. 서버 로그를 확인하세요' });
+        : sendJson(res, 500, { error: '서버 처리 중 오류가 발생했습니다. 서버 로그를 확인하세요' });
     });
   }), { sweepImages });
 }

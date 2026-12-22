@@ -18,28 +18,28 @@ const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.loc
 
 const HELP = `사용법: node revix.mjs <명령>
 
-  login <서버주소>            아이디와 비밀번호로 로그인 (개발자가 터미널에서 직접)
-  start                       프로젝트 매칭, 명세서 유무, 작성 중인 문서를 한 번에 확인
-  create-project <이름>       새 프로젝트를 만들고 지금 저장소와 연결 [--description 설명]
-  link <프로젝트번호>         지금 저장소를 기존 프로젝트와 연결
-  spec                        최신 기능 명세서 출력
-  spec-check [파일]           명세서 양식 검사와 확인용 요약 출력 (생략하면 spec이 알려준 specFile)
-  spec-push [파일] --confirm <코드>   spec-check가 알려준 확인 코드로 명세서 등록
-  collect                     마지막 등록 이후 변경 수집
-      --working               커밋하지 않은 변경도 포함
-      --from <커밋|root>      시작 지점을 직접 지정
-      --baseline              변경 이력 없이 지금 커밋을 시작점으로 등록
-  prev-shot <기능코드>        서버에 있는 마지막 '변경 후' 화면 내려받기 --out 파일
-  browser <주소>              로그인이 필요한 화면용 브라우저 열기. 창은 보이지 않는다 [--do 동작]...
-      --show                  창을 띄워 개발자가 직접 로그인
-      --close                 다 쓴 브라우저 닫기
-  doctor [--install]          화면 캡처 도구 점검. 쓸 브라우저가 없으면 --install로 받기
-  capture --out 파일          웹이 아닌 화면을 마우스로 끌어서 캡처
+  login <서버주소>            아이디와 비밀번호로 로그인 (개발자가 터미널에서 직접 실행)
+  start                       프로젝트 연결 상태, 명세서 유무, 작성 중인 문서를 한 번에 확인
+  create-project <이름>       새 프로젝트를 생성하고 현재 저장소와 연결 [--description 설명]
+  link <프로젝트번호>         현재 저장소를 기존 프로젝트와 연결
+  spec                        최신 기능 명세서 조회
+  spec-check [파일]           명세서 양식 검사 및 확인용 요약 출력 (생략 시 specFile 사용)
+  spec-push [파일] --confirm <코드>   spec-check 확인 코드로 명세서 등록
+  collect                     마지막 등록 이후 변경 사항 수집
+      --working               커밋하지 않은 변경 포함
+      --from <커밋|root>      수집 시작 지점 지정
+      --baseline              변경 이력 없이 현재 커밋을 기준점으로 등록
+  prev-shot <기능코드>        서버에 저장된 마지막 '변경 후' 화면 이미지 내려받기 --out 파일
+  browser <주소>              로그인이 필요한 화면용 브라우저 실행 (기본은 창 숨김) [--do 동작]...
+      --show                  브라우저 창을 띄워 직접 로그인
+      --close                 열린 브라우저 종료
+  doctor [--install]          화면 캡처 환경 점검 (브라우저가 없으면 --install로 설치)
+  capture --out 파일          웹이 아닌 화면의 영역을 마우스로 선택해 캡처
   shot --out 파일             화면 캡처 [--url 주소] [--mark 번호=선택자]... [--do 동작]...
                               [--mask 선택자]... [--clip 선택자] [--full] [--width 1440] [--height 900]
-  mark <이미지>               이미 있는 이미지에 번호 위치 지정 --box 번호=x,y,w,h (모두 %)
-  check                       문서 검사와 확인용 요약 출력
-  submit --confirm <코드>     check가 알려준 확인 코드로 등록
+  mark <이미지>               기존 이미지에 번호 위치 표시 --box 번호=x,y,w,h (이미지 대비 %)
+  check                       문서 검사 및 확인용 요약 출력
+  submit --confirm <코드>     check 확인 코드로 이력 등록
   update                      스킬을 서버의 최신 버전으로 갱신`;
 
 class Stop extends Error {}
@@ -52,7 +52,7 @@ const LOGIN_HELP = (why) => `${why}. 개발자가 별도 터미널에서 직접 
 async function config() {
   const saved = JSON.parse(await readFile(CONFIG, 'utf8').catch(() => '{}'));
   if (saved.url) serverUrl = saved.url;
-  if (!saved.token) throw new Stop(LOGIN_HELP('서버에 로그인돼 있지 않습니다'));
+  if (!saved.token) throw new Stop(LOGIN_HELP('서버에 로그인되어 있지 않습니다'));
   return saved;
 }
 
@@ -71,7 +71,7 @@ async function request(method, path, body, { url } = {}) {
   }
   if (res.ok) return res;
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && target.token) throw new Stop(LOGIN_HELP('로그인이 만료됐거나 비밀번호가 바뀌었습니다'));
+  if (res.status === 401 && target.token) throw new Stop(LOGIN_HELP('로그인이 만료되었거나 비밀번호가 변경되었습니다'));
   const details = data.errors?.map((e) => `\n  - ${e}`).join('') ?? '';
   throw new Stop(`${data.error ?? `서버 오류 (${res.status})`}${details}`);
 }
@@ -208,8 +208,8 @@ async function collect({ from, working, baseline }) {
 
   if (baseline) {
     const res = await api('POST', `/api/projects/${project.id}/submissions`, { repo: { remote: repo.remote, branch, to: head } });
-    return { status: 'baseline', message: `${head.slice(0, 7)} 커밋을 시작점으로 등록했습니다. 다음부터는 이후 변경만 수집합니다`, submission: res.id,
-      ...(!project.specRev && { specNeeded: { from: head, note: '명세서가 없습니다. 지금 코드로 1판을 만드세요' } }) };
+    return { status: 'baseline', message: `${head.slice(0, 7)} 커밋을 기준점으로 등록했습니다. 다음부터는 이후 변경 사항만 수집합니다`, submission: res.id,
+      ...(!project.specRev && { specNeeded: { from: head, note: '기능 명세서가 없습니다. 현재 코드 기준으로 1판을 작성하세요' } }) };
   }
 
   const recorded = await api('GET', `/api/projects/${project.id}/recorded?remote=${encodeURIComponent(repo.remote)}`);
@@ -272,8 +272,8 @@ async function collect({ from, working, baseline }) {
   }, null, 2));
   // 지금 코드로 첫 명세서를 만들면 이번 변경이 이미 들어 있어 비교할 것이 없어진다. 변경 전 코드로 만들게 한다.
   const specNeeded = !project.specRev && (from === 'root'
-    ? { from: null, note: '명세서가 없고 첫 커밋부터 남기므로 이전 모습도 없습니다. 모든 기능을 문서의 spec에 새 기능으로 넣으세요 (baseRev 0)' }
-    : { from: base, oldCode: join(workDir, 'old'), note: '명세서가 없습니다. 이번 변경이 들어가기 전인 이 커밋의 코드로 1판을 먼저 만들어 등록하세요' });
+    ? { from: null, note: '기능 명세서가 없고 첫 커밋부터 등록하므로 이전 상태가 없습니다. 모든 기능을 문서의 spec에 새 기능으로 작성하세요 (baseRev 0)' }
+    : { from: base, oldCode: join(workDir, 'old'), note: '기능 명세서가 없습니다. 이번 변경 전 시점의 코드로 1판을 먼저 작성해 등록하세요' });
   return { ...result, ...(specNeeded && { specNeeded }), workDir, draftFile: paths.draft, specFile: paths.spec };
 }
 
@@ -301,7 +301,7 @@ async function loadDraft() {
   }
   const images = await specImages(draft.spec?.upsert, ctx.workDir, 'spec', problems);
   const excluded = (draft.excluded ?? []).map((ex) => ({ ...ex, files: expand(ex.files) }));
-  if (collected.autoExcluded.length) excluded.push({ files: collected.autoExcluded, reason: '도구가 자동으로 만드는 파일' });
+  if (collected.autoExcluded.length) excluded.push({ files: collected.autoExcluded, reason: '자동 생성 파일' });
   const { errors, value } = validateSubmission({ ...draft, excluded, repo: collected.repo });
 
   const { features } = await api('GET', `/api/projects/${ctx.project.id}/spec`);
@@ -309,12 +309,12 @@ async function loadDraft() {
     const patch = value.spec?.upsert.find((f) => change.feature && (f.code === change.feature || f.tempId === change.feature));
     const screen = patch?.screen ?? features.find((f) => f.code === change.feature)?.screen;
     if (screen && screen !== NO_SCREEN && [change.before, change.after].some((s) => s.noShot === 'none')) {
-      errors.push(`changes[${i}]: 화면이 없는 기능(none)이라고 했지만 명세서에는 화면 위치가 "${screen}"입니다. 동작만 바뀌었으면 same, 찍지 못했으면 blocked로 하세요`);
+      errors.push(`changes[${i}]: 화면 없는 기능(none)으로 지정했지만 명세서에는 화면 위치가 "${screen}"입니다. 동작만 변경되었다면 same, 캡처할 수 없다면 blocked로 지정하세요`);
     }
   }
 
   const head = git(['rev-parse', 'HEAD']).trim();
-  if (collected.repo.to !== head) errors.push('수집한 뒤 새 커밋이 생겼습니다. collect를 다시 실행해 새 변경도 대조하세요');
+  if (collected.repo.to !== head) errors.push('수집 이후 새 커밋이 추가되었습니다. collect를 다시 실행해 변경 사항을 반영하세요');
   for (const side of value.changes.flatMap((c) => [c.before, c.after])) {
     if (side.image && existsSync(side.image)) images[side.image] ??= await readFile(side.image);
   }
@@ -330,23 +330,23 @@ function specLines(patch, features) {
   const fresh = patch.upsert.filter((f) => !f.code);
   for (const [group, list] of Map.groupBy(fresh, (f) => f.group)) {
     lines.push(`### ${group}`);
-    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 하는 일: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 사진: ${f.image || '없음'}`, '');
+    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 기능 설명: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 이미지: ${f.image || '없음'}`, '');
   }
   for (const f of patch.upsert.filter((x) => x.code)) {
     const was = known.get(f.code);
     lines.push(`**${f.name ?? was?.name ?? f.code}** (${f.code} 수정)`);
-    for (const [key, label] of [['group', '대분류'], ['name', '이름'], ['description', '하는 일'], ['screen', '화면 위치']]) {
+    for (const [key, label] of [['group', '대분류'], ['name', '이름'], ['description', '기능 설명'], ['screen', '화면 위치']]) {
       if (f[key] !== undefined && f[key] !== was?.[key]) lines.push(`- ${label}: ${was?.[key] || '(없음)'} → ${f[key]}`);
     }
-    if (f.image) lines.push(`- 화면 사진: ${f.image}`);
+    if (f.image) lines.push(`- 화면 이미지: ${f.image}`);
     if (f.rules) {
-      lines.push(...(was?.rules ?? []).filter((r) => !f.rules.includes(r)).map((r) => `- 빠지는 규칙: ${r}`), ...f.rules.filter((r) => !was?.rules.includes(r)).map((r) => `- 추가되는 규칙: ${r}`));
+      lines.push(...(was?.rules ?? []).filter((r) => !f.rules.includes(r)).map((r) => `- 삭제된 규칙: ${r}`), ...f.rules.filter((r) => !was?.rules.includes(r)).map((r) => `- 추가된 규칙: ${r}`));
     }
     lines.push('');
   }
   for (const code of patch.remove) lines.push(`**${known.get(code)?.name ?? code}** (${code} 삭제)`, '');
   const jargon = patch.upsert.flatMap((f) => { const words = findJargon([f.name, f.description, ...(f.rules ?? [])].filter(Boolean).join(' ')); return words.length ? [`- ${f.name ?? f.code}: ${words.join(', ')}`] : []; });
-  if (jargon.length) lines.push('### 주의: 비개발자가 어려워할 표현 (쉬운 말로 바꾸세요)', ...jargon, '');
+  if (jargon.length) lines.push('### 주의: 비개발자가 이해하기 어려운 표현 (쉬운 말로 바꿔 주세요)', ...jargon, '');
   return lines;
 }
 
@@ -365,16 +365,16 @@ async function specBasis(ctx, raw, skipped, errors) {
   });
   const features = Array.isArray(raw.upsert) ? raw.upsert : [];
   features.forEach((f, i) => {
-    if (!Array.isArray(f?.files) || !f.files.length) errors.push(`spec.upsert[${i}].files: 이 기능을 확인한 파일을 적으세요`);
+    if (!Array.isArray(f?.files) || !f.files.length) errors.push(`spec.upsert[${i}].files: 이 기능의 근거 파일을 입력하세요`);
     for (const path of match(f?.files)) errors.push(`spec.upsert[${i}].files: ${at.slice(0, 7)} 시점에 없는 파일입니다 (${path})`);
-    if (!['run', 'code'].includes(f?.checked)) errors.push(`spec.upsert[${i}].checked: 화면을 열어 확인했으면 run, 코드만 봤으면 code`);
-    if (f?.checked === 'run' && f.screen !== NO_SCREEN && !f.image) errors.push(`spec.upsert[${i}].image: 화면을 열어 확인했다면(run) 그때 찍은 화면을 image에 적으세요. 명세서에 함께 보입니다`);
+    if (!['run', 'code'].includes(f?.checked)) errors.push(`spec.upsert[${i}].checked: 화면을 직접 확인했으면 run, 코드만 확인했으면 code로 입력하세요`);
+    if (f?.checked === 'run' && f.screen !== NO_SCREEN && !f.image) errors.push(`spec.upsert[${i}].image: 화면을 직접 확인했다면(run) 캡처한 화면 이미지를 image에 입력하세요. 명세서에 함께 표시됩니다`);
   });
   skipped.forEach((s) => match(s.files));
   const missed = tree.filter((path) => SCREEN_FILE.test(path) && !NOT_SCREEN.test(path) && !used.has(path));
   const onlyCode = features.filter((f) => f?.checked === 'code').map((f) => f.name);
   return [
-    '### 어떻게 확인했나', `- 화면 사진이 있는 기능: ${features.filter((f) => f?.image).length}개 / 전체 ${features.length}개`, `- 화면을 열어 확인: ${features.length - onlyCode.length}개`, `- 코드만 보고 작성: ${onlyCode.length}개${onlyCode.length ? ` (${onlyCode.join(', ')})` : ''}`, '',
+    '### 확인 방식', `- 화면 이미지 등록 기능: ${features.filter((f) => f?.image).length}개 / 전체 ${features.length}개`, `- 화면 직접 확인: ${features.length - onlyCode.length}개`, `- 코드만 확인: ${onlyCode.length}개${onlyCode.length ? ` (${onlyCode.join(', ')})` : ''}`, '',
     ...(missed.length ? [`### 주의: 어느 기능에도 연결되지 않은 화면 파일 ${missed.length}개`, ...missed.slice(0, 40).map((path) => `- ${path}`), ...(missed.length > 40 ? [`- 외 ${missed.length - 40}개`] : []), ''] : []),
   ];
 }
@@ -388,13 +388,13 @@ async function loadSpec(file) {
   const { errors, value } = validateSpecPatch(raw);
   errors.unshift(...problems);
   const now = await api('GET', `/api/projects/${ctx.project.id}/spec`);
-  if (Number.isInteger(value.baseRev) && value.baseRev !== now.rev) errors.push(`서버의 명세서는 ${now.rev}판인데 ${value.baseRev}판을 기준으로 썼습니다. spec을 다시 받아 달라진 부분을 대조하세요`);
+  if (Number.isInteger(value.baseRev) && value.baseRev !== now.rev) errors.push(`서버의 최신 명세서는 ${now.rev}판이지만 ${value.baseRev}판 기준으로 작성되었습니다. spec을 다시 받아 변경 내용을 대조하세요`);
   for (const code of [...value.upsert.map((f) => f.code).filter(Boolean), ...value.remove]) if (!now.features.some((f) => f.code === code)) errors.push(`명세서에 ${code} 기능이 없습니다`);
   // 화면을 빠뜨렸는지는 도구가 알 수 없다. 넣지 않은 화면을 적게 해서 개발자가 보고 판단하게 한다.
   const skipped = Array.isArray(raw.skipped) ? raw.skipped.filter((s) => s?.screen && s?.reason) : [];
-  if (value.baseRev === 0 && !Array.isArray(raw.skipped)) errors.push('skipped: 첫 명세서에는 훑어본 화면 가운데 넣지 않은 것과 그 이유가 필요합니다. 없으면 빈 배열([])로 적으세요');
+  if (value.baseRev === 0 && !Array.isArray(raw.skipped)) errors.push('skipped: 첫 명세서에는 확인한 화면 중 제외된 항목과 사유가 필요합니다. 없으면 빈 배열([])로 입력하세요');
   const basis = value.baseRev === 0 ? await specBasis(ctx, raw, skipped, errors) : [];
-  if (errors.length) throw new Stop(`고칠 부분이 ${errors.length}개 있습니다\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  if (errors.length) throw new Stop(`수정이 필요한 항목이 ${errors.length}개 있습니다\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   const digest = createHash('sha256').update(JSON.stringify([ctx.project.id, value, skipped, basis]));
   for (const file of Object.keys(images).sort()) digest.update(images[file]);
   return { ...ctx, path, value, skipped, basis, images, features: now.features, code: digest.digest('hex').slice(0, 8) };
@@ -410,7 +410,7 @@ function summary({ project, value, code, features = [] }) {
     for (const [label, side] of [['전', c.before], ['후', c.after]]) if (side.noShot) lines.push(`- 변경 ${label} 화면 없음: ${NO_SHOT[side.noShot]}${side.noShotWhy ? ` (${side.noShotWhy})` : ''}`);
     c.items.forEach((item, i) => {
       lines.push(`**${i + 1}. ${item.title}** · ${SPEC_STATUS[item.specStatus]}${item.specNote ? ` (${item.specNote})` : ''}`,
-        `- 왜 바꿨나: ${item.why}`, `- 무엇이 바뀌었나: ${item.what}`, `- 무엇이 좋아지나: ${item.effect}`, `- 근거: ${SOURCES[item.source]} — ${item.sourceNote}`);
+        `- 변경 사유: ${item.why}`, `- 변경 내용: ${item.what}`, `- 개선 효과: ${item.effect}`, `- 근거: ${SOURCES[item.source]} — ${item.sourceNote}`);
     });
     lines.push('');
   }
@@ -423,7 +423,7 @@ function summary({ project, value, code, features = [] }) {
     const words = findJargon([item.title, item.why, item.what, item.effect].join(' '));
     return words.length ? [`- ${c.title} ${i + 1}번: ${words.join(', ')}`] : [];
   }));
-  if (jargon.length) lines.push('## 주의: 비개발자가 어려워할 표현 (쉬운 말로 바꾸거나 devNote로 옮기세요)', ...jargon, '');
+  if (jargon.length) lines.push('## 주의: 비개발자가 이해하기 어려운 표현 (쉬운 말로 바꾸거나 devNote로 옮겨 주세요)', ...jargon, '');
   lines.push(`확인 코드: ${code}`);
   return lines.join('\n');
 }
@@ -445,7 +445,7 @@ const commands = {
     await mkdir(HOME, { recursive: true, mode: 0o700 });
     await rm(CONFIG, { force: true });
     await writeFile(CONFIG, JSON.stringify({ url: server, token }), { mode: 0o600 });
-    print(`${user.name}님으로 연결했습니다. 프로젝트 폴더에서 Claude Code를 열고 /revix 를 입력하세요.`);
+    print(`${user.name}님 계정으로 로그인했습니다. 프로젝트 폴더에서 Claude Code를 열고 /revix 를 입력하세요.`);
   },
 
   async start() {
@@ -454,11 +454,11 @@ const commands = {
     const out = { repo: repo.name, remote: repo.remote, ...match };
     if (match.status === 'matched') {
       const { files, workDir } = await current();
-      if (existsSync(files.draft)) out.draft = { file: files.draft, workDir, note: '작성하다 만 문서가 있습니다. 이어서 진행하세요' };
-      if (!match.project.mine) out.warning = '이 프로젝트의 담당자가 아니라서 등록할 수 없습니다. 관리자에게 담당자 지정을 요청하세요';
+      if (existsSync(files.draft)) out.draft = { file: files.draft, workDir, note: '작성 중인 문서가 있습니다. 이어서 진행하세요' };
+      if (!match.project.mine) out.warning = '이 프로젝트의 담당자가 아니어서 등록할 수 없습니다. 관리자에게 담당자 지정을 요청하세요';
     }
-    if (!browserPath()) out.tools = '화면을 찍을 브라우저가 없습니다. doctor --install 을 먼저 실행하세요';
-    if (await outdated()) out.update = '스킬 새 버전이 있습니다. update를 먼저 실행하세요';
+    if (!browserPath()) out.tools = '화면 캡처용 브라우저가 없습니다. doctor --install 을 먼저 실행하세요';
+    if (await outdated()) out.update = '새 버전의 스킬이 있습니다. update를 먼저 실행하세요';
     print(out);
   },
 
@@ -476,7 +476,7 @@ const commands = {
   async spec() {
     const { project, files } = await current();
     const spec = await api('GET', `/api/projects/${project.id}/spec`);
-    print({ ...spec, specFile: files.spec, ...(existsSync(files.spec) && { draft: '쓰다 만 명세서가 specFile에 있습니다. 이어서 진행하세요' }), ...(!spec.rev && { note: '아직 명세서가 없습니다. collect를 실행하면 어느 시점의 코드로 만들지 알려줍니다' }) });
+    print({ ...spec, specFile: files.spec, ...(existsSync(files.spec) && { draft: '작성 중인 명세서가 specFile에 있습니다. 이어서 진행하세요' }), ...(!spec.rev && { note: '등록된 기능 명세서가 없습니다. collect를 실행하면 어느 시점의 코드로 1판을 작성할지 안내합니다' }) });
   },
 
   async 'spec-check'([file]) {
@@ -503,29 +503,29 @@ const commands = {
     const target = resolve(out);
     const { lastShot, feature } = await api('GET', `/api/projects/${(await current()).project.id}/features/${encodeURIComponent(code)}`);
     const image = lastShot?.image ?? feature.image;
-    if (!image) return print({ found: false, message: `${feature.name}(${code})의 이전 화면이 서버에 없습니다. 이전 코드를 실행해서 찍으세요` });
+    if (!image) return print({ found: false, message: `${feature.name}(${code})의 이전 화면 이미지가 서버에 없습니다. 이전 코드를 실행해 직접 캡처하세요` });
     await writeFile(target, Buffer.from(await (await request('GET', `/api/images/${image}`)).arrayBuffer()));
-    return print({ found: true, image: target, ...(lastShot ? { fromChange: lastShot.changeId } : { from: '기능 명세서의 화면 사진' }) });
+    return print({ found: true, image: target, ...(lastShot ? { fromChange: lastShot.changeId } : { from: '기능 명세서의 화면 이미지' }) });
   },
 
   async doctor(_, { install }) {
     let path = browserPath();
     let from;
     if (!path && install) {
-      console.error('캡처용 브라우저를 받는 중입니다. 200MB쯤이라 몇 분 걸릴 수 있습니다.');
+      console.error('캡처용 브라우저를 내려받는 중입니다. 약 200MB 용량으로 몇 분 정도 걸릴 수 있습니다.');
       ({ path, from } = await installBrowser((await config()).url));
     }
-    if (!path) throw new Stop('화면을 찍을 브라우저가 없습니다. doctor --install 을 실행하세요');
+    if (!path) throw new Stop('화면 캡처용 브라우저가 없습니다. doctor --install 을 실행하세요');
     const dir = await mkdtemp(join(tmpdir(), 'revix-doctor-'));
     try {
       const { takeShot } = await import('./chrome.mjs');
       await mkdir(HOME, { recursive: true, mode: 0o700 });
       const { boxes } = await takeShot({ url: 'data:text/html,<title>revix</title><button>ok</button>', out: join(dir, 'test.png'), marks: { 1: 'button' } });
-      if (!boxes[1]) throw new Stop('시험 화면은 찍었지만 번호 위치를 찾지 못했습니다');
+      if (!boxes[1]) throw new Stop('테스트 화면은 캡처했지만 번호 표시 위치를 찾지 못했습니다');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-    print({ ok: true, browser: path, ...(from && { installedFrom: from }), capture: ['darwin', 'win32'].includes(process.platform) ? '웹이 아닌 화면도 capture로 찍을 수 있습니다' : '이 운영체제에서는 capture를 쓸 수 없습니다. 이미지 파일을 받아 mark로 표시하세요' });
+    print({ ok: true, browser: path, ...(from && { installedFrom: from }), capture: ['darwin', 'win32'].includes(process.platform) ? '웹이 아닌 화면도 capture 명령으로 캡처할 수 있습니다' : '이 운영체제에서는 capture를 지원하지 않습니다. 이미지 파일을 준비한 뒤 mark로 위치를 표시하세요' });
   },
 
   // 설치형 프로그램처럼 브라우저로 열 수 없는 화면. 개발자가 찍을 부분을 직접 끌어서 고른다.
@@ -534,7 +534,7 @@ const commands = {
     const out = resolve(o.out);
     const temp = `${out}.${process.pid}.png`;
     await mkdir(dirname(out), { recursive: true });
-    console.error('찍을 부분을 마우스로 끌어서 고르세요. Esc를 누르면 취소됩니다.');
+    console.error('캡처할 영역을 마우스로 끌어 선택하세요. Esc를 누르면 취소됩니다.');
     if (process.platform === 'darwin') spawnSync('screencapture', ['-i', '-x', temp], { stdio: 'ignore' });
     else if (process.platform === 'win32') {
       const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -548,8 +548,8 @@ for ($i = 0; $i -lt 180; $i++) {
   }
 }`;
       spawnSync('powershell', ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore', env: { ...process.env, REVIX_OUT: temp } });
-    } else throw new Stop('이 운영체제에서는 쓸 수 없습니다. 이미지 파일을 받아 mark로 표시하세요');
-    if (!existsSync(temp)) throw new Stop(`캡처하지 않았습니다. 취소했거나 권한이 없습니다${process.platform === 'darwin' ? '. 권한은 시스템 설정 > 개인정보 보호 및 보안 > 화면 기록에서 터미널을 켜세요' : ''}`);
+    } else throw new Stop('이 운영체제에서는 지원하지 않습니다. 이미지 파일을 준비한 뒤 mark로 위치를 표시하세요');
+    if (!existsSync(temp)) throw new Stop(`화면 캡처가 완료되지 않았습니다. 취소되었거나 권한이 부족합니다${process.platform === 'darwin' ? '. 시스템 설정 > 개인정보 보호 및 보안 > 화면 기록에서 터미널 권한을 허용하세요' : ''}`);
     await rename(temp, out);
     print({ image: out, next: 'mark로 번호 위치를 표시하세요' });
   },
@@ -560,10 +560,10 @@ for ($i = 0; $i -lt 180; $i++) {
     if (!url) throw new Stop('주소가 필요합니다');
     await mkdir(HOME, { recursive: true, mode: 0o700 });
     const result = await openBrowser(url, { show, steps, out: join(HOME, 'browser.png') });
-    if (result.window) return print('전용 브라우저 창을 열었습니다. 개발자가 로그인하면 browser <주소>를 다시 실행하세요. 로그인한 채로 창이 닫히고, 그다음부터는 창 없이 찍습니다.');
+    if (result.window) return print('전용 브라우저 창을 열었습니다. 로그인을 마친 뒤 browser <주소>를 다시 실행하면 로그인 상태가 유지된 채 창이 닫히고 이후에는 창 없이 캡처합니다.');
     print(result);
     if (result.failure) throw new Stop(`동작을 마치지 못했습니다: ${result.failure}\n${result.image} 를 열어 확인하세요`);
-    if (result.needsLogin) throw new Stop(`아직 로그인 화면입니다. ${result.image} 를 열어 확인하세요. 시험용 계정으로 로그인할 수 없으면 --show로 창을 띄워 개발자에게 부탁하세요`);
+    if (result.needsLogin) throw new Stop(`아직 로그인 화면입니다. ${result.image} 를 열어 확인하세요. 테스트 계정으로 로그인할 수 없으면 --show 옵션으로 창을 띄워 개발자에게 로그인을 요청하세요`);
     return undefined;
   },
 
@@ -575,8 +575,8 @@ for ($i = 0; $i -lt 180; $i++) {
     await mkdir(dirname(out), { recursive: true });
     const result = await takeShot({ url: o.url, out, marks: pairs(o.mark, '--mark'), steps: o.do, masks: o.mask, clip: o.clip, full: o.full, width: Number(o.width ?? 1440), height: Number(o.height ?? 900) });
     print(result);
-    if (result.warnings) throw new Stop(`화면은 찍었지만 정상 화면이 아닐 수 있습니다. ${result.marked} 를 열어 확인하세요\n${result.warnings.map((w) => `  ${w}`).join('\n')}`);
-    if (result.missing.length) throw new Stop(`화면은 찍었지만 위치를 찾지 못한 번호가 있습니다: ${result.missing.join(', ')}`);
+    if (result.warnings) throw new Stop(`화면을 캡처했지만 정상 화면이 아닐 수 있습니다. ${result.marked} 를 열어 확인하세요\n${result.warnings.map((w) => `  ${w}`).join('\n')}`);
+    if (result.missing.length) throw new Stop(`화면을 캡처했지만 위치를 찾지 못한 번호가 있습니다: ${result.missing.join(', ')}`);
   },
 
   async mark([image], { box, out }) {
@@ -600,13 +600,13 @@ for ($i = 0; $i -lt 180; $i++) {
 
   async check() {
     const draft = await loadDraft();
-    if (draft.errors.length) throw new Stop(`고칠 부분이 ${draft.errors.length}개 있습니다\n${draft.errors.map((e) => `  - ${e}`).join('\n')}`);
+    if (draft.errors.length) throw new Stop(`수정이 필요한 항목이 ${draft.errors.length}개 있습니다\n${draft.errors.map((e) => `  - ${e}`).join('\n')}`);
     print(summary(draft));
   },
 
   async submit(_, { confirm }) {
     const draft = await loadDraft();
-    if (draft.errors.length) throw new Stop(`고칠 부분이 ${draft.errors.length}개 있습니다\n${draft.errors.map((e) => `  - ${e}`).join('\n')}`);
+    if (draft.errors.length) throw new Stop(`수정이 필요한 항목이 ${draft.errors.length}개 있습니다\n${draft.errors.map((e) => `  - ${e}`).join('\n')}`);
     if (confirm !== draft.code) throw new Stop('확인 코드가 맞지 않습니다. check를 실행해 나온 내용을 개발자에게 보여주고 확인받은 뒤, 그 코드로 등록하세요');
     const ids = await upload(draft.images);
     for (const side of draft.value.changes.flatMap((c) => [c.before, c.after])) if (side.image) side.image = ids[side.image];
@@ -618,7 +618,7 @@ for ($i = 0; $i -lt 180; $i++) {
     await (await import('./chrome.mjs')).closeBrowser({ onlyHidden: true }).catch(() => {});
     const { url } = await config();
     print({
-      message: result.duplicate ? '이미 등록된 문서입니다' : '등록했습니다',
+      message: result.duplicate ? '이미 등록된 문서입니다' : '등록을 완료했습니다',
       links: result.changeIds.length ? result.changeIds.map((id) => `${url}/#/p/${draft.project.id}/c/${id}`) : [`${url}/#/p/${draft.project.id}/v/${result.versionId}`],
     });
   },
@@ -639,9 +639,9 @@ for ($i = 0; $i -lt 180; $i++) {
       for (const { path, sha256 } of diff.stale) {
         const target = inside(path);
         const res = await fetch(`${url}/skill/files/${path}`).catch(() => null);
-        if (!res?.ok) throw new Stop(`${path} 파일을 받지 못했습니다 (${res?.status ?? '연결 실패'}). 바꾼 것은 없습니다. 잠시 뒤 다시 시도하세요`);
+        if (!res?.ok) throw new Stop(`${path} 파일을 내려받지 못했습니다 (${res?.status ?? '연결 실패'}). 변경된 파일은 없습니다. 잠시 후 다시 시도하세요`);
         const data = Buffer.from(await res.arrayBuffer());
-        if (createHash('sha256').update(data).digest('hex') !== sha256) throw new Stop(`${path} 파일이 서버가 알려준 내용과 다릅니다. 바꾼 것은 없습니다. 다시 시도해도 같으면 관리자에게 알리세요`);
+        if (createHash('sha256').update(data).digest('hex') !== sha256) throw new Stop(`${path} 파일이 서버가 알려준 내용과 다릅니다. 변경된 파일은 없습니다. 다시 시도해도 같으면 관리자에게 문의하세요`);
         const temp = `${target}.${process.pid}.new`;
         await mkdir(dirname(target), { recursive: true });
         await writeFile(temp, data);
@@ -673,7 +673,7 @@ const text = { type: 'string' };
 const many = { type: 'string', multiple: true };
 const flag = { type: 'boolean' };
 try {
-  if (Number(process.versions.node.split('.')[0]) < 22) throw new Stop(`Node.js 22 이상이 필요합니다 (지금 ${process.version})`);
+  if (Number(process.versions.node.split('.')[0]) < 22) throw new Stop(`Node.js 22 이상이 필요합니다 (현재 ${process.version})`);
   const { positionals: [name, ...args], values } = parseArgs({
     allowPositionals: true,
     options: { description: text, from: text, working: flag, baseline: flag, out: text, url: text, mark: many, do: many, mask: many, box: many, clip: text, full: flag, install: flag, show: flag, close: flag, width: text, height: text, confirm: text },

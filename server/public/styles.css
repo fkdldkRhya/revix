@@ -308,7 +308,7 @@ details > :not(summary) { margin-top: var(--space-xs); }
 .spec-item { display: grid; gap: var(--space-2xs); max-width: 72ch; }
 .spec-item h4 { display: flex; align-items: baseline; gap: var(--space-xs); }
 .spec-item code { color: var(--color-muted); font-weight: 400; }
-.spec-form { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); max-width: 72ch; }
+.spec-form { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); max-width: 72ch; }
 .spec-form dt { color: var(--color-muted); font-weight: 500; }
 .spec-form ol { list-style: decimal; padding-left: var(--space-md); }
 .spec-shot { display: block; width: fit-content; max-width: 100%; margin-top: var(--space-2xs); outline: var(--rule-hair) solid var(--color-rule); cursor: zoom-in; }
