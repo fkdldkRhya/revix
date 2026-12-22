@@ -266,6 +266,15 @@ export function createStore(db) {
       return { project: { id, name }, rev: 0, note: '', author: '', createdAt: null, ...latest, features: activeFeatures(id) };
     },
 
+    // 지난 판을 등록된 그대로 보여준다.
+    specAt(id, rev) {
+      const { name } = project(id);
+      const row = db.get(`SELECT r.rev, r.note, r.created_at AS createdAt, u.name AS author, r.features
+        FROM spec_revisions r JOIN users u ON u.id = r.author_id WHERE r.project_id = ? AND r.rev = ?`, id, rev);
+      if (!row) throw new HttpError(404, '없는 명세서 판입니다');
+      return { project: { id, name }, ...row, features: JSON.parse(row.features) };
+    },
+
     pushSpec(user, id, body) {
       writableProject(user, id);
       const { errors, value } = validateSpecPatch(body);
@@ -289,6 +298,8 @@ export function createStore(db) {
       project(id);
       return {
         specRev: currentRev(id),
+        specs: db.all(`SELECT r.rev, r.note, r.created_at AS createdAt, u.name AS author
+          FROM spec_revisions r JOIN users u ON u.id = r.author_id WHERE r.project_id = ? ORDER BY r.rev DESC`, id),
         features: db.all('SELECT code, grp AS "group", name, removed FROM features WHERE project_id = ? ORDER BY grp, code', id)
           .map((f) => ({ ...f, removed: !!f.removed })),
         versions: db.all('SELECT id, name, created_at AS createdAt FROM versions WHERE project_id = ? ORDER BY id DESC', id),

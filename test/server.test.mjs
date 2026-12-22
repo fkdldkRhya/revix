@@ -217,3 +217,14 @@ test('설치 스크립트는 이상한 Host 값을 받아들이지 않는다', a
   });
   assert.equal(status, 400);
 });
+
+test('명세서의 지난 판을 등록된 그대로 볼 수 있다', async () => {
+  const { id } = await call(admin, 'POST', '/api/projects', { name: '판 보기', folderId: null }).then((r) => r.body);
+  const feature = { group: '주문', name: '등록', description: '새 주문을 만든다', screen: '주문 > 등록', rules: ['수량은 1 이상이어야 한다'] };
+  await call(admin, 'PUT', `/api/projects/${id}/spec`, { baseRev: 0, note: '최초 작성', upsert: [feature] });
+  await call(admin, 'PUT', `/api/projects/${id}/spec`, { baseRev: 1, note: '수량 변경', upsert: [{ code: 'F-001', rules: ['수량은 2 이상이어야 한다'] }] });
+  assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/spec/1`)).body.features[0].rules, ['수량은 1 이상이어야 한다']);
+  assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/spec/2`)).body.features[0].rules, ['수량은 2 이상이어야 한다']);
+  assert.equal((await call(admin, 'GET', `/api/projects/${id}/spec/3`)).status, 404);
+  assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/history`)).body.specs.map((s) => s.rev), [2, 1]);
+});

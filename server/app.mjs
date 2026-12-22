@@ -19,6 +19,7 @@ const STATIC = {
   ...Object.fromEntries(['ai', 'app', 'auth', 'dialogs', 'doc', 'dom', 'manage', 'panes', 'parts', 'reports', 'side', 'state', 'tree']
     .map((name) => [`/${name}.js`, [`${name}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  ...Object.fromEntries(['close', 'chevron', 'down', 'calendar', 'check', 'compare'].map((n) => [`/icons/${n}.svg`, [`icons/${n}.svg`, 'image/svg+xml']])),
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
   '/login-art.svg': ['login-art.svg', 'image/svg+xml'],
   '/fonts/PretendardVariable.woff2': ['fonts/PretendardVariable.woff2', 'font/woff2'],
@@ -186,6 +187,7 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['POST', /^\/api\/projects\/(\d+)\/repos$/, 'user', async ({ req, user, params }) => store.linkRepo(user, Number(params[0]), await readJson(req))],
     ['GET', /^\/api\/projects\/(\d+)\/history$/, 'user', ({ params }) => store.history(Number(params[0]))],
     ['GET', /^\/api\/projects\/(\d+)\/spec$/, 'user', ({ params }) => store.spec(Number(params[0]))],
+    ['GET', /^\/api\/projects\/(\d+)\/spec\/(\d+)$/, 'user', ({ params }) => store.specAt(Number(params[0]), Number(params[1]))],
     ['PUT', /^\/api\/projects\/(\d+)\/spec$/, 'user', async ({ req, user, params }) => store.pushSpec(user, Number(params[0]), await readJson(req))],
     ['GET', /^\/api\/projects\/(\d+)\/features\/([\w-]+)$/, 'user', ({ params }) => store.feature(Number(params[0]), params[1])],
     ['GET', /^\/api\/projects\/(\d+)\/recorded$/, 'user', ({ params, query }) => store.recorded(Number(params[0]), query.get('remote') ?? '')],

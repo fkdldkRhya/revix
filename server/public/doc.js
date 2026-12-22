@@ -106,7 +106,7 @@ function changeDoc(c) {
           c.canDelete && iconButton('trash', '이력 삭제', remove))),
       h('h2', {}, c.title),
       h('div', { class: 'facts' }, kindTag(c.kind), h('span', {}, '버전 ', h('a', { href: `#/p/${c.projectId}/v/${c.version.id}` }, c.version.name)),
-        h('span', {}, `${day(c.createdAt)} 등록`), h('span', {}, c.author), h('span', {}, `명세서 ${c.specRev}판 기준`))),
+        h('span', {}, `${day(c.createdAt)} 등록`), h('span', {}, c.author), h('span', {}, c.specRev ? h('a', { href: `#/p/${c.projectId}/spec/${c.specRev}` }, `명세서 ${c.specRev}판`) : '명세서 없음', c.specRev > 0 && ' 기준'))),
     ...compare(c, select),
     h('section', { class: 'reasons' }, h('h3', {}, '바꾼 이유'), h('ol', {}, c.items.map((item, i) => h('li', { 'data-n': String(i + 1), onclick: () => select(i + 1, 'reason') },
       h('span', { class: 'num' }, String(i + 1)),
@@ -133,14 +133,30 @@ const featureBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '하는 �
 
 function specDoc(spec) {
   if (!spec.rev) return h('div', { class: 'empty' }, h('h2', {}, '아직 기능 명세서가 없습니다'), h('p', {}, '프로젝트 폴더의 Claude Code에서 /revix를 실행하면 초안을 만들어 등록합니다.'));
-  return sheet(`${spec.project.name} 기능 명세서`, { facts: [`${spec.rev}판`, day(spec.createdAt), spec.author, spec.note], actions: [
+  const { specs } = state.history;
+  const base = `#/p/${spec.project.id}/spec`;
+  const latest = specs[0]?.rev ?? spec.rev;
+  const pick = specs.length > 1 && h('select', { 'aria-label': '볼 명세서 판', onchange: () => go(`${base}/${pick.value}`) },
+    specs.map((s) => h('option', { value: String(s.rev), selected: s.rev === spec.rev }, `${s.rev}판 (${day(s.createdAt)})${s.rev === latest ? ' 최신' : ''}`)));
+  return sheet(`${spec.project.name} 기능 명세서`, { facts: [`${spec.rev}판`, day(spec.createdAt), spec.author, spec.note], actions: [pick,
     spec.rev > 1 && h('a', { class: 'button', href: `#/p/${spec.project.id}/diff/${spec.rev - 1}-${spec.rev}` }, '달라진 점 보기'), iconButton('print', '인쇄', () => window.print())] },
+    spec.rev < latest && h('p', { class: 'old-spec' }, `지난 판입니다. 지금은 ${latest}판을 씁니다. `, h('a', { href: base }, '최신 명세서 보기')),
     [...Map.groupBy(spec.features, (f) => f.group)].map(([group, list]) => h('section', { class: 'spec-group' }, h('h3', {}, group),
       list.map((f) => h('div', { class: 'spec-item' }, h('h4', {}, h('a', { href: `#/p/${spec.project.id}/f/${f.code}` }, f.name), h('code', {}, f.code)), featureBody(f))))));
 }
 
-const featureDoc = (projectId, { feature: f }) => page(f.name, [f.group, f.code, f.removed && '삭제된 기능'],
-  h('section', {}, featureBody(f)), h('section', {}, h('h3', { class: 'big' }, '이 기능의 변경 이력'), changeList(ofProject(projectId, (c) => c.feature === f.code), (c) => c.author)));
+// 기능을 누르는 사람은 무엇이 바뀌었는지를 보러 온다. 이력을 위에 두되, 많으면 명세가 밀려나지 않게 최근 것만 펼친다.
+const RECENT = 5;
+function featureDoc(projectId, { feature: f }) {
+  const changes = ofProject(projectId, (c) => c.feature === f.code);
+  const list = h('div', {});
+  const draw = (all) => list.replaceChildren(...[changeList(all ? changes : changes.slice(0, RECENT), (c) => c.author)].flat(),
+    ...(!all && changes.length > RECENT ? [h('button', { type: 'button', class: 'more', onclick: () => draw(true) }, `이전 이력 ${changes.length - RECENT}건 더 보기`)] : []));
+  draw(false);
+  return page(f.name, [f.group, f.code, f.removed && '삭제된 기능'],
+    h('section', {}, h('h3', { class: 'big' }, `변경 이력 ${changes.length}건`), list),
+    h('section', {}, h('h3', { class: 'big' }, '기능 명세'), featureBody(f)));
+}
 
 const versionDoc = (v) => page(`버전 ${v.name}`, [`${day(v.createdAt)} 첫 등록`],
   h('section', {}, changeList(ofProject(v.projectId, (c) => c.versionId === v.id), (c) => [featureName(c.feature), c.author])),
@@ -197,7 +213,7 @@ export async function renderDoc() {
     else if (kind === 'f') content = featureDoc(projectId, await api('GET', `/projects/${projectId}/features/${encodeURIComponent(value)}`));
     else if (kind === 'v') content = versionDoc(await api('GET', `/versions/${Number(value)}`));
     else if (kind === 'diff') content = await specDiff(project, value);
-    else if (kind === 'spec') content = specDoc(await api('GET', `/projects/${projectId}/spec`));
+    else if (kind === 'spec') content = specDoc(await api('GET', `/projects/${projectId}/spec${value ? `/${Number(value)}` : ''}`));
     else content = projectDoc(project);
   } catch (error) {
     if (error.status === 401) { hooks.start(); return; }

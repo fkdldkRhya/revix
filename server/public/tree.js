@@ -49,8 +49,14 @@ function historyNodes() {
         `${base}/f/${f.code}`, kind === 'f' && value === f.code)));
     });
   } else {
+    const specs = state.history.specs.filter((s) => !word || `기능 명세서 ${s.rev}판 ${s.note} ${s.author}`.toLowerCase().includes(word));
+    const shownRev = kind === 'spec' && (Number(value) || state.history.specRev);
+    const specNode = specs.length > 0 && branch(`s${projectId}`, null, '기능 명세서', specs.length, specs.map((s) => h('li', {},
+      h('a', { class: 'row leaf', href: `${base}/spec/${s.rev}`, 'aria-current': shownRev === s.rev && 'page' }, h('span', { class: 'label' }, `${s.rev}판`,
+        h('span', { class: 'meta' }, [s.note, day(s.createdAt), s.author].filter(Boolean).map((t) => h('span', {}, t))))))));
     nodes = versions.map((v) => [v, shown.filter((c) => c.versionId === v.id)]).filter(([v, cs]) => cs.length || !word || v.name.toLowerCase().includes(word))
       .map(([v, cs]) => branch(`v${v.id}`, null, v.name, cs.length, cs.map((c) => leaf(c, featureOf.get(c.feature).name)), `${base}/v/${v.id}`, kind === 'v' && Number(value) === v.id));
+    if (specNode) nodes.unshift(specNode);
   }
   return { keys, content: nodes.length ? h('ul', { class: 'nodes' }, nodes) : h('p', { class: 'empty' }, word ? '찾는 이력이 없습니다.' : '아직 등록된 이력이 없습니다.') };
 }
