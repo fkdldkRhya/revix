@@ -16,17 +16,18 @@ const dropTarget = (folderId) => ({
   ondragleave: (e) => e.currentTarget.classList.remove('drop'),
   ondrop: (e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove('drop'); move(e, folderId); },
 });
-const dragSource = (kind, id) => ({ draggable: 'true', ondragstart: (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `${kind}:${id}`); } });
+const isAdmin = () => state.user?.role === 'admin';
+const dragSource = (kind, id) => (kind === 'folder' && !isAdmin() ? {} : { draggable: 'true', ondragstart: (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `${kind}:${id}`); } });
 
 const folderMenu = (folder) => (e) => menu(e.currentTarget, [
   ['plus', '이 폴더에 프로젝트 추가', () => newProjectDialog(folder.id)],
   ['folderPlus', '하위 폴더 만들기', () => folderDialog(null, folder.id)],
-  ['gear', '이름과 위치 바꾸기', () => folderDialog(folder)],
-  ['trash', '폴더 삭제', attempt(async () => {
-    if (!await confirmDialog('폴더 삭제', `'${folder.name}' 폴더를 지웁니다. 안에 있는 프로젝트와 폴더는 위 단계로 옮겨집니다.`, '삭제')) return;
-    await api('DELETE', `/folders/${folder.id}`);
-    await hooks.reload();
-  })],
+  ...(isAdmin() ? [['gear', '이름과 위치 바꾸기', () => folderDialog(folder)],
+    ['trash', '폴더 삭제', attempt(async () => {
+      if (!await confirmDialog('폴더 삭제', `'${folder.name}' 폴더를 지웁니다. 안에 있는 프로젝트와 폴더는 위 단계로 옮겨집니다.`, '삭제')) return;
+      await api('DELETE', `/folders/${folder.id}`);
+      await hooks.reload();
+    })]] : []),
 ]);
 
 function projectList() {

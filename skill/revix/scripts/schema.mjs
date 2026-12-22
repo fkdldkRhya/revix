@@ -127,6 +127,8 @@ function readSpecPatch(c, path, value) {
       out.rules.forEach((rule, r) => sentence(c, `${at}.rules[${r}]`, rule));
       if (new Set(out.rules).size !== out.rules.length) c.fail(`${at}.rules`, '같은 규칙이 두 번 있습니다');
     }
+    // 이 기능의 화면 사진. 쓰는 쪽에서는 파일 경로이고, 서버에 올릴 때 이미지 번호로 바뀐다.
+    if (f.image !== undefined && f.image !== null) out.image = c.text(`${at}.image`, f.image, { max: 1000 });
     return out;
   });
   const titles = upsert.filter((f) => f.group && f.name).map((f) => `${f.group} > ${f.name}`);

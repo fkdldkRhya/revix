@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,9 @@ const SECURITY_HEADERS = {
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_IMAGE = 20 * 1024 * 1024;
 const SESSION_DAYS = { web: 30, cli: 365 };
+// 한 번 등록에 이력 100건의 전/후 화면까지 들어가므로 그보다 넉넉하게 잡는다.
+const IMAGES_PER_DAY = 600;
+const DAY = 86400000;
 
 // 확장자나 Content-Type은 보낸 쪽이 정하는 값이라 믿지 않고, 파일 앞부분으로 판별한다.
 function imageType(buf) {
@@ -138,13 +141,13 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       const id = loginId.trim().toLowerCase();
       const ip = req.socket.remoteAddress;
       const rules = [[`pair:${ip}:${id}`, 8], [`ip:${ip}`, 40], [`id:${id}`, 50]];
-      if (limiter.blocked(rules)) throw new HttpError(429, '로그인에 여러 번 실패해 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
+      if (!limiter.take(rules)) throw new HttpError(429, '로그인에 여러 번 실패해 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
       const row = db.get('SELECT * FROM users WHERE login_id = ? AND active = 1', id);
       if (!(await verifyPassword(password, row?.password_hash))) {
-        limiter.fail(rules);
         console.warn(`[로그인 실패] ${ip}`);
         throw new HttpError(401, '아이디나 비밀번호가 맞지 않습니다');
       }
+      limiter.undo(rules);
       limiter.clear(rules[0][0]);
       const user = { id: row.id, loginId: row.login_id, name: row.name, role: row.role, mustChange: !!row.must_change };
       if (client !== 'cli') {
@@ -163,12 +166,12 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['POST', /^\/api\/password$/, 'self', async ({ req, user }) => {
       const { current, next } = await readJson(req);
       const rules = [[`password:${user.id}`, 8]];
-      if (limiter.blocked(rules)) throw new HttpError(429, '여러 번 틀려 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
+      if (!limiter.take(rules)) throw new HttpError(429, '여러 번 틀려 잠시 막았습니다. 5분 뒤에 다시 시도하세요');
       const row = db.get('SELECT password_hash FROM users WHERE id = ?', user.id);
       if (typeof current !== 'string' || current.length > 200 || !(await verifyPassword(current, row.password_hash))) {
-        limiter.fail(rules);
         throw new HttpError(400, '지금 비밀번호가 맞지 않습니다');
       }
+      limiter.undo(rules);
       if (checkPassword(next, user.loginId) === current) throw new HttpError(400, '지금과 다른 비밀번호를 정하세요');
       db.run('UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?', await hashPassword(next), user.id);
       db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, hashToken(sessionToken(req)));
@@ -179,8 +182,9 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['GET', /^\/api\/tree$/, 'user', () => ({ ...store.tree(), ai: ai.info() })],
 
     ['POST', /^\/api\/folders$/, 'user', async ({ req }) => store.createFolder(await readJson(req))],
-    ['PATCH', /^\/api\/folders\/(\d+)$/, 'user', async ({ req, params }) => store.updateFolder(Number(params[0]), await readJson(req))],
-    ['DELETE', /^\/api\/folders\/(\d+)$/, 'user', ({ user, params }) => store.deleteFolder(user, Number(params[0]))],
+    // 폴더는 모두가 함께 쓰는 분류라, 만드는 것은 누구나 하고 고치거나 지우는 것은 관리자만 한다.
+    ['PATCH', /^\/api\/folders\/(\d+)$/, 'admin', async ({ req, params }) => store.updateFolder(Number(params[0]), await readJson(req))],
+    ['DELETE', /^\/api\/folders\/(\d+)$/, 'admin', ({ user, params }) => store.deleteFolder(user, Number(params[0]))],
 
     ['POST', /^\/api\/projects$/, 'user', async ({ req, user }) => store.createProject(user, await readJson(req))],
     ['PATCH', /^\/api\/projects\/(\d+)$/, 'user', async ({ req, user, params }) => store.updateProject(user, Number(params[0]), await readJson(req))],
@@ -206,6 +210,8 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
       if (!type) throw new HttpError(415, 'PNG, JPEG, WebP 이미지만 올릴 수 있습니다');
       const id = createHash('sha256').update(body).digest('hex');
       if (!db.get('SELECT 1 FROM images WHERE id = ?', id)) {
+        const { n } = db.get('SELECT COUNT(*) AS n FROM images WHERE uploaded_by = ? AND created_at > ?', user.id, new Date(Date.now() - DAY).toISOString());
+        if (n >= IMAGES_PER_DAY) throw new HttpError(429, `하루에 올릴 수 있는 이미지(${IMAGES_PER_DAY}장)를 넘었습니다. 내일 다시 시도하거나 관리자에게 알리세요`);
         const temp = join(images, `${id}.${randomBytes(4).toString('hex')}.tmp`);
         await writeFile(temp, body);
         await rename(temp, join(images, id));
@@ -329,7 +335,25 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     res.end(JSON.stringify(body));
   }
 
-  return createServer((req, res) => {
+  // 등록하다 만 것이나 지운 이력의 이미지처럼 어디에도 쓰이지 않는 파일을 지운다.
+  // 올린 직후에는 아직 문서가 등록되지 않았을 수 있어 하루가 지난 것만 본다.
+  async function sweepImages() {
+    const used = new Set();
+    const collect = (text) => { for (const id of String(text ?? '').match(/[0-9a-f]{64}/g) ?? []) used.add(id); };
+    for (const row of db.all('SELECT before_image AS a, after_image AS b FROM changes')) { collect(row.a); collect(row.b); }
+    for (const row of db.all("SELECT image AS a FROM features WHERE image != ''")) collect(row.a);
+    for (const row of db.all('SELECT features AS a FROM spec_revisions')) collect(row.a);
+    for (const row of db.all('SELECT changes AS a FROM reports')) collect(row.a);
+    const old = db.all('SELECT id FROM images WHERE created_at < ?', new Date(Date.now() - DAY).toISOString()).filter(({ id }) => !used.has(id));
+    for (const { id } of old) {
+      db.run('DELETE FROM images WHERE id = ?', id);
+      await rm(join(images, id), { force: true });
+    }
+    if (old.length) console.log(`[이미지 정리] 쓰이지 않는 이미지 ${old.length}개를 지웠습니다`);
+    return old.length;
+  }
+
+  return Object.assign(createServer((req, res) => {
     handle(req, res).catch((error) => {
       if (!(error instanceof HttpError)) console.error(`[오류] ${req.method} ${req.url}`, error);
       if (res.headersSent) return res.destroy();
@@ -339,5 +363,5 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
         ? sendJson(res, error.status, { error: error.message, ...error.extra })
         : sendJson(res, 500, { error: '서버에서 처리하지 못했습니다. 서버 로그를 확인하세요' });
     });
-  });
+  }), { sweepImages });
 }

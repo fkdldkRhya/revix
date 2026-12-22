@@ -161,12 +161,14 @@ test('쿠키 로그인은 전용 헤더 없이 변경 요청을 할 수 없다',
   assert.equal((await send({ 'x-revix': '1' })).status, 200);
 });
 
-test('폴더는 자기 안으로 옮길 수 없고, 지우면 내용이 위로 올라간다', async () => {
+test('폴더는 누구나 만들지만 관리자만 고치고 지우며, 자기 안으로 옮길 수 없고, 지우면 내용이 위로 올라간다', async () => {
   const a = (await call(kim, 'POST', '/api/folders', { name: 'A' })).body.id;
   const b = (await call(kim, 'POST', '/api/folders', { name: 'B', parentId: a })).body.id;
-  assert.equal((await call(kim, 'PATCH', `/api/folders/${a}`, { parentId: b })).status, 400);
+  assert.equal((await call(kim, 'PATCH', `/api/folders/${a}`, { name: '바꿈' })).status, 403);
+  assert.equal((await call(kim, 'DELETE', `/api/folders/${b}`)).status, 403);
+  assert.equal((await call(admin, 'PATCH', `/api/folders/${a}`, { parentId: b })).status, 400);
   await call(kim, 'PATCH', `/api/projects/${projectId}`, { folderId: b });
-  await call(kim, 'DELETE', `/api/folders/${b}`);
+  assert.equal((await call(admin, 'DELETE', `/api/folders/${b}`)).status, 200);
   assert.equal((await call(kim, 'GET', '/api/tree')).body.projects[0].folderId, a);
 });
 
@@ -190,6 +192,14 @@ test('로그인을 계속 틀리면 맞는 비밀번호도 잠시 막힌다', as
   for (let i = 0; i < 8; i++) assert.equal((await login('lee', `wrong-${i}`)).status, 401);
   assert.equal((await login('lee', 'my-own-pass')).status, 429);
   assert.equal((await login('kim', 'my-own-pass')).status, 200);
+});
+
+test('한꺼번에 몰아서 틀려도 정해진 횟수까지만 비밀번호를 확인한다', async () => {
+  const tried = await Promise.all(Array.from({ length: 30 }, (_, i) => login('ghost', `wrong-${i}`)));
+  assert.equal(tried.filter((r) => r.status === 401).length, 8);
+  assert.equal(tried.filter((r) => r.status === 429).length, 22);
+  // 맞게 로그인한 것은 실패로 세지 않는다.
+  for (let i = 0; i < 12; i++) assert.equal((await login('kim', 'my-own-pass')).status, 200);
 });
 
 test('접속 키를 쓰던 첫 버전의 데이터를 그대로 이어 쓴다', async () => {
@@ -227,4 +237,36 @@ test('명세서의 지난 판을 등록된 그대로 볼 수 있다', async () =
   assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/spec/2`)).body.features[0].rules, ['수량은 2 이상이어야 한다']);
   assert.equal((await call(admin, 'GET', `/api/projects/${id}/spec/3`)).status, 404);
   assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/history`)).body.specs.map((s) => s.rev), [2, 1]);
+});
+
+test('명세서에 화면 사진을 싣고, 이력을 등록하면 변경 후 화면으로 바뀐다', async () => {
+  const { id } = await call(admin, 'POST', '/api/projects', { name: '사진' }).then((r) => r.body);
+  const feature = { group: '주문', name: '등록', description: '새 주문을 만든다', screen: '주문 > 등록', rules: ['수량은 1 이상이어야 한다'] };
+  const put = (body) => call(admin, 'PUT', `/api/projects/${id}/spec`, body);
+  assert.equal((await put({ baseRev: 0, note: '처음', upsert: [{ ...feature, image: 'a'.repeat(64) }] })).status, 422);
+  assert.equal((await put({ baseRev: 0, note: '처음', upsert: [{ ...feature, image }, { ...feature, name: '조회', description: '주문을 찾아본다' }] })).status, 200);
+  const spec = () => call(admin, 'GET', `/api/projects/${id}/spec`).then((r) => r.body.features.map((f) => f.image));
+  assert.deepEqual(await spec(), [image, '']);
+
+  const after = (await call(admin, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('after')]))).body.id;
+  const sent = await call(admin, 'POST', `/api/projects/${id}/submissions`, doc({ spec: { baseRev: 1, note: '수량', upsert: [{ code: 'F-002', rules: ['수량은 2 이상이어야 한다'] }] } },
+    { feature: 'F-002', after: { image: after }, items: [item({ specStatus: 'updated' })] }));
+  assert.equal(sent.status, 200);
+  assert.deepEqual(await spec(), [image, after]);
+  assert.deepEqual((await call(admin, 'GET', `/api/projects/${id}/spec/2`)).body.features.map((f) => f.image), [image, after]);
+  assert.equal((await call(admin, 'GET', `/api/projects/${id}/spec/1`)).body.features[1].image, '');
+});
+
+test('하루에 올릴 수 있는 이미지 수를 넘으면 막고, 쓰이지 않는 오래된 이미지는 지운다', async () => {
+  const orphan = (await call(lee, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('orphan')]))).body.id;
+  const leeId = (await call(lee, 'GET', '/api/me')).body.user.id;
+  for (let i = 0; i < 600; i++) db.run('INSERT INTO images (id, type, uploaded_by, created_at) VALUES (?, ?, ?, ?)', i.toString(16).padStart(64, '0'), 'image/png', leeId, new Date().toISOString());
+  assert.equal((await call(lee, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('more')]))).status, 429);
+  assert.equal((await call(lee, 'PUT', '/api/images', Buffer.concat([PNG, Buffer.from('orphan')]))).status, 200);
+
+  assert.equal(await server.sweepImages(), 0);
+  db.run("UPDATE images SET created_at = '2020-01-01T00:00:00.000Z'");
+  assert.equal(await server.sweepImages(), 601);
+  assert.equal((await call(lee, 'GET', `/api/images/${orphan}`)).status, 404);
+  assert.equal((await fetch(`${base}/api/images/${image}`, { headers: { Authorization: `Bearer ${kim}` } })).status, 200);
 });

@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -156,6 +156,23 @@ async function readJsonFile(path) {
   try { return JSON.parse(text); } catch (error) { throw new Stop(`JSON 형식이 잘못됐습니다 (${path}): ${error.message}`); }
 }
 
+// 명세서의 기능 사진. 경로를 작업 폴더 기준으로 풀고, 없는 파일을 알려준다. 읽은 내용은 확인 코드와 올리기에 쓴다.
+async function specImages(upsert, workDir, at, errors) {
+  const images = {};
+  for (const [i, f] of (Array.isArray(upsert) ? upsert : []).entries()) {
+    if (!f || typeof f.image !== 'string' || !f.image) continue;
+    f.image = isAbsolute(f.image) ? f.image : join(workDir, f.image);
+    if (existsSync(f.image)) images[f.image] ??= await readFile(f.image);
+    else errors.push(`${at}.upsert[${i}].image: 파일이 없습니다 (${f.image})`);
+  }
+  return images;
+}
+async function upload(images) {
+  const ids = {};
+  for (const [path, data] of Object.entries(images)) ids[path] = (await api('PUT', '/api/images', data)).id;
+  return ids;
+}
+
 async function linkRepo(repo, id) {
   if (repo.remote) await api('POST', `/api/projects/${id}/repos`, { remote: repo.remote });
   if (!repo.remote || (await matchProject(repo)).status !== 'matched') {
@@ -282,6 +299,7 @@ async function loadDraft() {
       (change.items ?? []).forEach((item, n) => { if (item[which] === undefined && boxes[n + 1]) item[which] = boxes[n + 1]; });
     }
   }
+  const images = await specImages(draft.spec?.upsert, ctx.workDir, 'spec', problems);
   const excluded = (draft.excluded ?? []).map((ex) => ({ ...ex, files: expand(ex.files) }));
   if (collected.autoExcluded.length) excluded.push({ files: collected.autoExcluded, reason: '도구가 자동으로 만드는 파일' });
   const { errors, value } = validateSubmission({ ...draft, excluded, repo: collected.repo });
@@ -297,7 +315,6 @@ async function loadDraft() {
 
   const head = git(['rev-parse', 'HEAD']).trim();
   if (collected.repo.to !== head) errors.push('수집한 뒤 새 커밋이 생겼습니다. collect를 다시 실행해 새 변경도 대조하세요');
-  const images = {};
   for (const side of value.changes.flatMap((c) => [c.before, c.after])) {
     if (side.image && existsSync(side.image)) images[side.image] ??= await readFile(side.image);
   }
@@ -313,7 +330,7 @@ function specLines(patch, features) {
   const fresh = patch.upsert.filter((f) => !f.code);
   for (const [group, list] of Map.groupBy(fresh, (f) => f.group)) {
     lines.push(`### ${group}`);
-    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 하는 일: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), '');
+    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 하는 일: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 사진: ${f.image || '없음'}`, '');
   }
   for (const f of patch.upsert.filter((x) => x.code)) {
     const was = known.get(f.code);
@@ -321,6 +338,7 @@ function specLines(patch, features) {
     for (const [key, label] of [['group', '대분류'], ['name', '이름'], ['description', '하는 일'], ['screen', '화면 위치']]) {
       if (f[key] !== undefined && f[key] !== was?.[key]) lines.push(`- ${label}: ${was?.[key] || '(없음)'} → ${f[key]}`);
     }
+    if (f.image) lines.push(`- 화면 사진: ${f.image}`);
     if (f.rules) {
       lines.push(...(was?.rules ?? []).filter((r) => !f.rules.includes(r)).map((r) => `- 빠지는 규칙: ${r}`), ...f.rules.filter((r) => !was?.rules.includes(r)).map((r) => `- 추가되는 규칙: ${r}`));
     }
@@ -350,12 +368,13 @@ async function specBasis(ctx, raw, skipped, errors) {
     if (!Array.isArray(f?.files) || !f.files.length) errors.push(`spec.upsert[${i}].files: 이 기능을 확인한 파일을 적으세요`);
     for (const path of match(f?.files)) errors.push(`spec.upsert[${i}].files: ${at.slice(0, 7)} 시점에 없는 파일입니다 (${path})`);
     if (!['run', 'code'].includes(f?.checked)) errors.push(`spec.upsert[${i}].checked: 화면을 열어 확인했으면 run, 코드만 봤으면 code`);
+    if (f?.checked === 'run' && f.screen !== NO_SCREEN && !f.image) errors.push(`spec.upsert[${i}].image: 화면을 열어 확인했다면(run) 그때 찍은 화면을 image에 적으세요. 명세서에 함께 보입니다`);
   });
   skipped.forEach((s) => match(s.files));
   const missed = tree.filter((path) => SCREEN_FILE.test(path) && !NOT_SCREEN.test(path) && !used.has(path));
   const onlyCode = features.filter((f) => f?.checked === 'code').map((f) => f.name);
   return [
-    '### 어떻게 확인했나', `- 화면을 열어 확인: ${features.length - onlyCode.length}개`, `- 코드만 보고 작성: ${onlyCode.length}개${onlyCode.length ? ` (${onlyCode.join(', ')})` : ''}`, '',
+    '### 어떻게 확인했나', `- 화면 사진이 있는 기능: ${features.filter((f) => f?.image).length}개 / 전체 ${features.length}개`, `- 화면을 열어 확인: ${features.length - onlyCode.length}개`, `- 코드만 보고 작성: ${onlyCode.length}개${onlyCode.length ? ` (${onlyCode.join(', ')})` : ''}`, '',
     ...(missed.length ? [`### 주의: 어느 기능에도 연결되지 않은 화면 파일 ${missed.length}개`, ...missed.slice(0, 40).map((path) => `- ${path}`), ...(missed.length > 40 ? [`- 외 ${missed.length - 40}개`] : []), ''] : []),
   ];
 }
@@ -364,7 +383,10 @@ async function loadSpec(file) {
   const ctx = await current();
   const path = file ? resolve(file) : ctx.files.spec;
   const raw = await readJsonFile(path);
+  const problems = [];
+  const images = await specImages(raw.upsert, ctx.workDir, 'spec', problems);
   const { errors, value } = validateSpecPatch(raw);
+  errors.unshift(...problems);
   const now = await api('GET', `/api/projects/${ctx.project.id}/spec`);
   if (Number.isInteger(value.baseRev) && value.baseRev !== now.rev) errors.push(`서버의 명세서는 ${now.rev}판인데 ${value.baseRev}판을 기준으로 썼습니다. spec을 다시 받아 달라진 부분을 대조하세요`);
   for (const code of [...value.upsert.map((f) => f.code).filter(Boolean), ...value.remove]) if (!now.features.some((f) => f.code === code)) errors.push(`명세서에 ${code} 기능이 없습니다`);
@@ -373,8 +395,9 @@ async function loadSpec(file) {
   if (value.baseRev === 0 && !Array.isArray(raw.skipped)) errors.push('skipped: 첫 명세서에는 훑어본 화면 가운데 넣지 않은 것과 그 이유가 필요합니다. 없으면 빈 배열([])로 적으세요');
   const basis = value.baseRev === 0 ? await specBasis(ctx, raw, skipped, errors) : [];
   if (errors.length) throw new Stop(`고칠 부분이 ${errors.length}개 있습니다\n${errors.map((e) => `  - ${e}`).join('\n')}`);
-  const code = createHash('sha256').update(JSON.stringify([ctx.project.id, value, skipped, basis])).digest('hex').slice(0, 8);
-  return { ...ctx, path, value, skipped, basis, features: now.features, code };
+  const digest = createHash('sha256').update(JSON.stringify([ctx.project.id, value, skipped, basis]));
+  for (const file of Object.keys(images).sort()) digest.update(images[file]);
+  return { ...ctx, path, value, skipped, basis, images, features: now.features, code: digest.digest('hex').slice(0, 8) };
 }
 
 function summary({ project, value, code, features = [] }) {
@@ -466,6 +489,8 @@ const commands = {
   async 'spec-push'([file], { confirm }) {
     const s = await loadSpec(file);
     if (confirm !== s.code) throw new Stop('확인 코드가 맞지 않습니다. spec-check를 실행해 나온 내용을 개발자에게 보여주고 확인받은 뒤, 그 코드로 등록하세요');
+    const ids = await upload(s.images);
+    for (const f of s.value.upsert) if (f.image) f.image = ids[f.image];
     const result = await api('PUT', `/api/projects/${s.project.id}/spec`, s.value);
     if (s.path === s.files.spec) await rm(s.path, { force: true });
     print({ ...result, link: `${(await config()).url}/#/p/${s.project.id}/spec` });
@@ -477,9 +502,10 @@ const commands = {
     if (!code || !out) throw new Stop('사용법: prev-shot F-001 --out before.png');
     const target = resolve(out);
     const { lastShot, feature } = await api('GET', `/api/projects/${(await current()).project.id}/features/${encodeURIComponent(code)}`);
-    if (!lastShot) return print({ found: false, message: `${feature.name}(${code})의 이전 화면이 서버에 없습니다. 이전 코드를 실행해서 찍으세요` });
-    await writeFile(target, Buffer.from(await (await request('GET', `/api/images/${lastShot.image}`)).arrayBuffer()));
-    return print({ found: true, image: target, fromChange: lastShot.changeId });
+    const image = lastShot?.image ?? feature.image;
+    if (!image) return print({ found: false, message: `${feature.name}(${code})의 이전 화면이 서버에 없습니다. 이전 코드를 실행해서 찍으세요` });
+    await writeFile(target, Buffer.from(await (await request('GET', `/api/images/${image}`)).arrayBuffer()));
+    return print({ found: true, image: target, ...(lastShot ? { fromChange: lastShot.changeId } : { from: '기능 명세서의 화면 사진' }) });
   },
 
   async doctor(_, { install }) {
@@ -582,9 +608,9 @@ for ($i = 0; $i -lt 180; $i++) {
     const draft = await loadDraft();
     if (draft.errors.length) throw new Stop(`고칠 부분이 ${draft.errors.length}개 있습니다\n${draft.errors.map((e) => `  - ${e}`).join('\n')}`);
     if (confirm !== draft.code) throw new Stop('확인 코드가 맞지 않습니다. check를 실행해 나온 내용을 개발자에게 보여주고 확인받은 뒤, 그 코드로 등록하세요');
-    const ids = {};
-    for (const [path, data] of Object.entries(draft.images)) ids[path] = (await api('PUT', '/api/images', data)).id;
+    const ids = await upload(draft.images);
     for (const side of draft.value.changes.flatMap((c) => [c.before, c.after])) if (side.image) side.image = ids[side.image];
+    for (const f of draft.value.spec?.upsert ?? []) if (f.image) f.image = ids[f.image];
     const result = await api('POST', `/api/projects/${draft.project.id}/submissions`, draft.value);
     const sent = `${draft.workDir}-sent`;
     await rm(sent, { recursive: true, force: true });
@@ -597,28 +623,50 @@ for ($i = 0; $i -lt 180; $i++) {
     });
   },
 
+  // 받은 파일이 서버가 알려준 것과 같은지 모두 확인한 다음에 한꺼번에 바꾼다. 하나라도 어긋나면 아무것도 바꾸지 않는다.
   async update() {
-    const stale = await outdated();
-    if (!stale) return print('이미 최신 버전입니다');
+    const diff = await outdated();
+    if (!diff) return print('이미 최신 버전입니다');
     const { url } = await config();
-    for (const path of stale) {
+    const root = resolve(SKILL) + sep;
+    const inside = (path) => {
       const target = resolve(SKILL, path);
-      if (!target.startsWith(resolve(SKILL) + sep)) throw new Stop(`잘못된 파일 경로입니다: ${path}`);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, Buffer.from(await (await fetch(`${url}/skill/files/${path}`)).arrayBuffer()));
+      if (!target.startsWith(root) || !/\.(md|mjs)$/.test(path)) throw new Stop(`잘못된 파일 경로입니다: ${path}`);
+      return target;
+    };
+    const ready = [];
+    try {
+      for (const { path, sha256 } of diff.stale) {
+        const target = inside(path);
+        const res = await fetch(`${url}/skill/files/${path}`).catch(() => null);
+        if (!res?.ok) throw new Stop(`${path} 파일을 받지 못했습니다 (${res?.status ?? '연결 실패'}). 바꾼 것은 없습니다. 잠시 뒤 다시 시도하세요`);
+        const data = Buffer.from(await res.arrayBuffer());
+        if (createHash('sha256').update(data).digest('hex') !== sha256) throw new Stop(`${path} 파일이 서버가 알려준 내용과 다릅니다. 바꾼 것은 없습니다. 다시 시도해도 같으면 관리자에게 알리세요`);
+        const temp = `${target}.${process.pid}.new`;
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(temp, data);
+        ready.push([temp, target]);
+      }
+      for (const [temp, target] of ready) await rename(temp, target);
+    } finally {
+      for (const [temp] of ready) await rm(temp, { force: true });
     }
-    return print(`스킬을 갱신했습니다 (${stale.length}개 파일). SKILL.md를 다시 읽고 진행하세요`);
+    // 서버에서 없어진 파일이 남아 있으면 옛 안내를 따르게 된다.
+    for (const path of diff.gone) await rm(inside(path), { force: true });
+    return print(`스킬을 갱신했습니다 (${diff.stale.length + diff.gone.length}개 파일). SKILL.md를 다시 읽고 진행하세요`);
   },
 };
 
 async function outdated() {
   const { files } = await api('GET', '/skill/manifest.json');
   const stale = [];
-  for (const { path, sha256 } of files) {
-    const local = await readFile(join(SKILL, path)).catch(() => null);
-    if (!local || createHash('sha256').update(local).digest('hex') !== sha256) stale.push(path);
+  for (const file of files) {
+    const local = await readFile(join(SKILL, file.path)).catch(() => null);
+    if (!local || createHash('sha256').update(local).digest('hex') !== file.sha256) stale.push(file);
   }
-  return stale.length ? stale : null;
+  const mine = (await readdir(SKILL, { recursive: true })).map((f) => f.split(sep).join('/')).filter((f) => /\.(md|mjs)$/.test(f));
+  const gone = mine.filter((f) => !files.some((file) => file.path === f));
+  return stale.length || gone.length ? { stale, gone } : null;
 }
 
 const text = { type: 'string' };

@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS features (
   description TEXT NOT NULL,
   screen TEXT NOT NULL DEFAULT '',
   rules TEXT NOT NULL DEFAULT '[]',
+  image TEXT NOT NULL DEFAULT '',
   removed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (project_id, code)
 );
@@ -225,6 +226,12 @@ export function openDb(dataDir) {
   migrateFromKeys(db);
   if (db.prepare("SELECT 1 FROM pragma_table_info('changes')").get() && !db.prepare("SELECT 1 FROM pragma_table_info('changes') WHERE name = 'no_shot'").get()) {
     db.exec("ALTER TABLE changes ADD COLUMN no_shot TEXT NOT NULL DEFAULT '{}'");
+  }
+  // 명세서에 화면 사진 칸이 생기기 전의 데이터에는, 그 기능에 마지막으로 등록된 '변경 후' 화면을 넣어 둔다.
+  if (db.prepare("SELECT 1 FROM pragma_table_info('features')").get() && !db.prepare("SELECT 1 FROM pragma_table_info('features') WHERE name = 'image'").get()) {
+    db.exec(`ALTER TABLE features ADD COLUMN image TEXT NOT NULL DEFAULT '';
+      UPDATE features SET image = COALESCE((SELECT c.after_image FROM changes c
+        WHERE c.feature_id = features.id AND c.after_image != '' AND c.kind != 'remove' ORDER BY c.id DESC LIMIT 1), '')`);
   }
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);

@@ -42,6 +42,19 @@ export function createLimiter(windowMs = 5 * 60 * 1000) {
         failures.set(key, entry);
       }
     },
+    // 비밀번호를 확인하는 동안 들어온 요청도 세도록, 확인하기 전에 먼저 한 번으로 친다. 막혀 있으면 false.
+    take(rules) {
+      if (this.blocked(rules)) return false;
+      this.fail(rules);
+      return true;
+    },
+    // 맞게 입력했으면 방금 센 한 번을 되돌린다.
+    undo(rules) {
+      for (const [key] of rules) {
+        const entry = live(key);
+        if (entry && (entry.count -= 1) <= 0) failures.delete(key);
+      }
+    },
     clear: (key) => failures.delete(key),
   };
 }

@@ -129,7 +129,10 @@ const featureName = (code) => state.history.features.find((f) => f.code === code
 
 // 명세서는 어느 프로젝트든 같은 칸으로 보여준다.
 const featureBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '하는 일'), h('dd', {}, f.description), h('dt', {}, '화면 위치'), h('dd', {}, f.screen || '적혀 있지 않음'),
-  h('dt', {}, '규칙'), h('dd', {}, f.rules.length ? h('ol', {}, f.rules.map((r) => h('li', {}, r))) : '적혀 있지 않음'));
+  h('dt', {}, '규칙'), h('dd', {}, f.rules.length ? h('ol', {}, f.rules.map((r) => h('li', {}, r))) : '적혀 있지 않음'),
+  // 사진이 없는 기능은 자리를 남기지 않는다.
+  f.image && [h('dt', {}, '화면'), h('dd', {}, h('a', { class: 'spec-shot', href: `/api/images/${f.image}`, target: '_blank', rel: 'noopener', title: '새 창에서 크게 보기' },
+    h('img', { src: `/api/images/${f.image}`, alt: `${f.name} 화면`, loading: 'lazy' })))]);
 
 function specDoc(spec) {
   if (!spec.rev) return h('div', { class: 'empty' }, h('h2', {}, '아직 기능 명세서가 없습니다'), h('p', {}, '프로젝트 폴더의 Claude Code에서 /revix를 실행하면 초안을 만들어 등록합니다.'));

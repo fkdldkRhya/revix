@@ -97,8 +97,13 @@ export function createStore(db) {
 
   const readFeature = (row) => ({
     code: row.code, group: row.grp, name: row.name, description: row.description,
-    screen: row.screen, rules: JSON.parse(row.rules), removed: !!row.removed,
+    screen: row.screen, rules: JSON.parse(row.rules), image: row.image, removed: !!row.removed,
   });
+
+  function knownImage(id) {
+    if (id && !db.get('SELECT 1 FROM images WHERE id = ?', id)) throw new HttpError(422, '서버에 올라오지 않은 이미지가 있습니다');
+    return id;
+  }
 
   const activeFeatures = (projectId) => db
     .all('SELECT * FROM features WHERE project_id = ? AND removed = 0 ORDER BY grp, code', projectId)
@@ -120,16 +125,16 @@ export function createStore(db) {
     for (const feature of patch.upsert) {
       if (!feature.code) {
         const code = `F-${String(next++).padStart(3, '0')}`;
-        db.run('INSERT INTO features (project_id, code, grp, name, description, screen, rules) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          projectId, code, feature.group, feature.name, feature.description, feature.screen, JSON.stringify(feature.rules));
+        db.run('INSERT INTO features (project_id, code, grp, name, description, screen, rules, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          projectId, code, feature.group, feature.name, feature.description, feature.screen, JSON.stringify(feature.rules), knownImage(feature.image ?? ''));
         if (feature.tempId) codes[feature.tempId] = code;
         continue;
       }
       const row = db.get('SELECT * FROM features WHERE project_id = ? AND code = ?', projectId, feature.code);
       if (!row) throw new HttpError(422, `명세서에 ${feature.code} 기능이 없습니다`);
       const merged = { ...readFeature(row), ...feature };
-      db.run('UPDATE features SET grp = ?, name = ?, description = ?, screen = ?, rules = ?, removed = 0 WHERE id = ?',
-        merged.group, merged.name, merged.description, merged.screen, JSON.stringify(merged.rules), row.id);
+      db.run('UPDATE features SET grp = ?, name = ?, description = ?, screen = ?, rules = ?, image = ?, removed = 0 WHERE id = ?',
+        merged.group, merged.name, merged.description, merged.screen, JSON.stringify(merged.rules), knownImage(merged.image), row.id);
     }
     for (const code of patch.remove) {
       const { changes } = db.run('UPDATE features SET removed = 1 WHERE project_id = ? AND code = ?', projectId, code);
@@ -343,7 +348,10 @@ export function createStore(db) {
       }
 
       return db.transaction(() => {
-        const codes = value.spec && (value.spec.upsert.length || value.spec.remove.length) ? applySpec(user, id, value.spec) : {};
+        const patched = !!value.spec && (value.spec.upsert.length > 0 || value.spec.remove.length > 0);
+        const codes = patched ? applySpec(user, id, value.spec) : {};
+        // 명세서에 사진을 직접 정한 기능은 그 사진을 그대로 둔다.
+        const pinned = new Set((value.spec?.upsert ?? []).filter((f) => f.image).map((f) => f.code || codes[f.tempId]));
         const at = now();
         let versionId = null;
         if (value.version) {
@@ -362,6 +370,8 @@ export function createStore(db) {
           const feature = db.get('SELECT id, removed FROM features WHERE project_id = ? AND code = ?', id, code);
           if (!feature) throw new HttpError(422, `명세서에 ${code} 기능이 없습니다`);
           if (feature.removed && change.kind !== 'remove') throw new HttpError(422, `${code}은(는) 명세서에서 삭제된 기능입니다`);
+          // 명세서의 화면 사진은 가장 최근에 등록된 '변경 후' 화면을 따라간다.
+          if (change.after.image && change.kind !== 'remove' && !pinned.has(code)) db.run('UPDATE features SET image = ? WHERE id = ?', change.after.image, feature.id);
           return Number(db.run(`INSERT INTO changes
             (project_id, submission_id, version_id, feature_id, title, kind, before_image, before_note, after_image, after_note,
              no_shot, items, mismatches, files, commits, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -371,6 +381,8 @@ export function createStore(db) {
           JSON.stringify(change.items), change.items.filter((i) => i.specStatus === 'mismatch').length,
           JSON.stringify(change.files), JSON.stringify(change.commits), at).lastInsertRowid);
         });
+        // 이번 등록으로 새 판이 생겼으면 그 판에도 방금 바뀐 사진이 남게 한다.
+        if (patched) db.run('UPDATE spec_revisions SET features = ? WHERE project_id = ? AND rev = ?', JSON.stringify(activeFeatures(id)), id, currentRev(id));
         log(user, '이력 등록', value.changes.length ? value.changes.map((c) => c.title).join(', ') : '등록할 변경 없음으로 기록', id);
         return { id: submissionId, versionId, changeIds, codes, specRev: currentRev(id) };
       });
