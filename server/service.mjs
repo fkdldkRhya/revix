@@ -19,7 +19,7 @@ const ENV_FILE = join(HOME, 'server.env');
 const LABEL = 'com.revix.server';
 const PLIST = join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
 const UNIT = join(homedir(), '.config', 'systemd', 'user', 'revix-server.service');
-const PROGRAM = ['server', 'skill', 'launcher', 'node_modules', 'package.json', 'package-lock.json', 'README.md',
+const PROGRAM = ['server', 'skill', 'launcher', 'node_modules', 'package.json', 'package-lock.json', 'README.md', 'LICENSE',
   WINDOWS ? 'revix-windows.cmd' : MAC ? 'revix-mac.command' : 'revix-linux.sh'];
 
 class Stop extends Error {}

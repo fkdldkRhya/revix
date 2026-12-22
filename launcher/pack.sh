@@ -7,7 +7,7 @@ out="$(pwd)/revix-server.zip"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/revix"
-cp -R server skill launcher node_modules package.json package-lock.json README.md revix-windows.cmd revix-mac.command revix-linux.sh "$tmp/revix/"
+cp -R server skill launcher node_modules package.json package-lock.json README.md LICENSE revix-windows.cmd revix-mac.command revix-linux.sh "$tmp/revix/"
 chmod +x "$tmp/revix/revix-mac.command" "$tmp/revix/revix-linux.sh"
 rm -f "$out"
 (cd "$tmp" && zip -qrX "$out" revix -x '*.DS_Store')

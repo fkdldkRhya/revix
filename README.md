@@ -93,3 +93,7 @@ Node.js 22 이상과 git이 필요합니다. 화면 캡처 도구는 스킬에 �
 ```bash
 npm test
 ```
+
+## 라이선스
+
+[Apache License 2.0](LICENSE)을 따릅니다. 함께 들어 있는 Pretendard 글꼴은 [SIL Open Font License](server/public/fonts/LICENSE.txt)를 따릅니다.
