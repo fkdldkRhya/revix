@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -173,4 +174,29 @@ test('예전 데이터에도 화면 없음 칸이 생기고 기록은 그대로�
   const again = openDb(old);
   assert.ok(again.get("SELECT 1 FROM pragma_table_info('changes') WHERE name = 'no_shot'"));
   again.close();
+});
+
+test('창 없이 로그인하고, 그 상태로 화면을 찍는다', { skip: !browserPath() && '브라우저 없음' }, async () => {
+  const site = createServer((req, res) => {
+    const signedIn = /sid=ok/.test(req.headers.cookie ?? '');
+    if (req.url === '/in') { res.writeHead(302, { 'Set-Cookie': 'sid=ok; HttpOnly', Location: '/' }).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(signedIn ? '<title>주문</title><h1 id="done">주문 목록</h1>'
+      : `<title>로그인</title><input id="pw" type="password"><button onclick="if (pw.value === 'secret-1') location = '/in'">로그인</button>`);
+  });
+  await new Promise((done) => site.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${site.address().port}/`;
+  const login = (pw) => promisify(execFile)(process.execPath, [CLI, 'browser', url, '--do', 'fill:#pw => env:PW', '--do', 'click:text=로그인'], { cwd: repo, env: { ...env, PW: pw } });
+  try {
+    await assert.rejects(cli('browser', url), (e) => /아직 로그인 화면/.test(e.stderr));
+    await assert.rejects(login(''), (e) => /환경변수 PW/.test(e.stderr));
+    const { stdout } = await login('secret-1');
+    assert.equal(JSON.parse(stdout).page.title, '주문');
+    assert.ok(!stdout.includes('secret-1'));
+    assert.equal((await json('shot', '--url', url, '--out', join(dir, 'in.png'), '--do', 'wait:#done')).page.title, '주문');
+    assert.match(await cli('browser', '--close'), /닫았습니다/);
+    assert.match(await cli('browser', '--close'), /없습니다/);
+  } finally {
+    await cli('browser', '--close');
+    site.close(); site.closeAllConnections();
+  }
 });

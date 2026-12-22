@@ -150,10 +150,14 @@ const versionDoc = (v) => page(`버전 ${v.name}`, [`${day(v.createdAt)} 첫 등
     s.excluded.length > 0 && h('details', {}, h('summary', {}, `이력에서 제외한 파일 ${s.excluded.reduce((n, e) => n + e.files.length, 0)}개`),
       s.excluded.map((e) => h('div', {}, h('p', {}, e.reason), h('ul', { class: 'mono' }, e.files.map((f) => h('li', {}, f)))))))));
 
+// 저장소 주소는 'github.com/팀/이름' 꼴로 저장된다. 내 컴퓨터의 폴더처럼 웹 주소가 아닌 것은 글자로만 보여준다.
+const repoLink = (remote) => (/^[a-z0-9-]+(\.[a-z0-9-]+)+\/\S+$/.test(remote)
+  ? h('a', { href: `https://${remote}`, target: '_blank', rel: 'noopener noreferrer', title: '새 창에서 열기' }, remote) : remote);
+
 const projectDoc = (p) => page(p.name, [memberNames(p) ? `담당 ${memberNames(p)}` : '담당자 없음', p.specRev ? `명세서 ${p.specRev}판` : '명세서 없음', `이력 ${p.changeCount}건`],
   p.description && h('p', {}, p.description),
   memberSection(p),
-  p.remotes.length > 0 && h('p', { class: 'mono muted' }, p.remotes.join('  ')),
+  p.remotes.length > 0 && h('ul', { class: 'mono muted remotes', 'aria-label': 'git 저장소' }, p.remotes.map((r) => h('li', {}, repoLink(r)))),
   p.changeCount ? h('section', {}, changeList(ofProject(p.id).slice(0, 50), (c) => [featureName(c.feature), c.author]))
     : h('div', { class: 'guide' }, h('p', {}, '이 프로젝트 폴더의 Claude Code에서 ', h('code', {}, '/revix'), '를 실행하면 첫 이력이 여기에 쌓입니다.'), h('button', { type: 'button', onclick: installDialog }, '설치 방법 보기')));
 
@@ -203,6 +207,7 @@ export async function renderDoc() {
   }
   // 빠르게 여러 개를 누르면 먼저 보낸 요청이 늦게 올 수 있다. 마지막 선택만 그린다.
   if (mine !== ticket) return;
-  el.replaceChildren(projectId || name ? h('a', { class: 'back text', href: kind ? `#/p/${projectId}` : '#/' }, icon('prev'), kind ? '이력 목록' : '프로젝트 목록') : '', content);
+  const [href, label] = kind === 'diff' ? [`#/p/${projectId}/spec`, '기능 명세서'] : kind ? [`#/p/${projectId}`, '이력 목록'] : ['#/', '프로젝트 목록'];
+  el.replaceChildren(projectId || name ? h('a', { class: kind ? 'back text' : 'back text narrow-only', href }, icon('prev'), label) : '', content);
   el.scrollTop = 0;
 }

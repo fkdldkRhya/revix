@@ -30,7 +30,9 @@ const HELP = `사용법: node revix.mjs <명령>
       --from <커밋|root>      시작 지점을 직접 지정
       --baseline              변경 이력 없이 지금 커밋을 시작점으로 등록
   prev-shot <기능코드>        서버에 있는 마지막 '변경 후' 화면 내려받기 --out 파일
-  browser <주소>              로그인용 브라우저 창 열기
+  browser <주소>              로그인이 필요한 화면용 브라우저 열기. 창은 보이지 않는다 [--do 동작]...
+      --show                  창을 띄워 개발자가 직접 로그인
+      --close                 다 쓴 브라우저 닫기
   doctor [--install]          화면 캡처 도구 점검. 쓸 브라우저가 없으면 --install로 받기
   capture --out 파일          웹이 아닌 화면을 마우스로 끌어서 캡처
   shot --out 파일             화면 캡처 [--url 주소] [--mark 번호=선택자]... [--do 동작]...
@@ -526,11 +528,17 @@ for ($i = 0; $i -lt 180; $i++) {
     print({ image: out, next: 'mark로 번호 위치를 표시하세요' });
   },
 
-  async browser([url]) {
+  async browser([url], { show, close, do: steps }) {
+    const { openBrowser, closeBrowser } = await import('./chrome.mjs');
+    if (close) return print(await closeBrowser() ? '브라우저를 닫았습니다' : '열려 있는 브라우저가 없습니다');
     if (!url) throw new Stop('주소가 필요합니다');
     await mkdir(HOME, { recursive: true, mode: 0o700 });
-    await (await import('./chrome.mjs')).openBrowser(url);
-    print('전용 브라우저 창을 열었습니다. 로그인한 뒤 창을 닫지 말고 두면 shot이 그 창에서 찍습니다.');
+    const result = await openBrowser(url, { show, steps, out: join(HOME, 'browser.png') });
+    if (result.window) return print('전용 브라우저 창을 열었습니다. 개발자가 로그인하면 browser <주소>를 다시 실행하세요. 로그인한 채로 창이 닫히고, 그다음부터는 창 없이 찍습니다.');
+    print(result);
+    if (result.failure) throw new Stop(`동작을 마치지 못했습니다: ${result.failure}\n${result.image} 를 열어 확인하세요`);
+    if (result.needsLogin) throw new Stop(`아직 로그인 화면입니다. ${result.image} 를 열어 확인하세요. 시험용 계정으로 로그인할 수 없으면 --show로 창을 띄워 개발자에게 부탁하세요`);
+    return undefined;
   },
 
   async shot(_, o) {
@@ -581,6 +589,7 @@ for ($i = 0; $i -lt 180; $i++) {
     const sent = `${draft.workDir}-sent`;
     await rm(sent, { recursive: true, force: true });
     await rename(draft.workDir, sent);
+    await (await import('./chrome.mjs')).closeBrowser({ onlyHidden: true }).catch(() => {});
     const { url } = await config();
     print({
       message: result.duplicate ? '이미 등록된 문서입니다' : '등록했습니다',
@@ -619,7 +628,7 @@ try {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Stop(`Node.js 22 이상이 필요합니다 (지금 ${process.version})`);
   const { positionals: [name, ...args], values } = parseArgs({
     allowPositionals: true,
-    options: { description: text, from: text, working: flag, baseline: flag, out: text, url: text, mark: many, do: many, mask: many, box: many, clip: text, full: flag, install: flag, width: text, height: text, confirm: text },
+    options: { description: text, from: text, working: flag, baseline: flag, out: text, url: text, mark: many, do: many, mask: many, box: many, clip: text, full: flag, install: flag, show: flag, close: flag, width: text, height: text, confirm: text },
   });
   if (!name || !Object.hasOwn(commands, name)) print(HELP);
   else await commands[name](args, values);

@@ -1,7 +1,7 @@
 // 설치된 Chrome/Edge를 개발자 도구 프로토콜(CDP)로 움직여 화면을 찍고, 표시할 요소의 위치를 잰다.
 // 평소 쓰는 브라우저와 섞이지 않도록 전용 프로필(~/.revix/chrome)만 쓴다.
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,21 +11,22 @@ const HOME = join(homedir(), '.revix');
 const PROFILE = join(HOME, 'chrome');
 const OPENED = join(HOME, 'browser.json');
 
-async function launch({ headless, url = 'about:blank' }) {
+async function launch({ headless, keep = false, url = 'about:blank' }) {
   const program = browserPath();
   if (!program) throw new Error('캡처에 쓸 Chrome이나 Edge가 없습니다. doctor --install 을 실행하면 캡처용 브라우저를 받습니다');
-  const profile = headless ? `${PROFILE}-headless-${process.pid}` : PROFILE;
+  const profile = keep ? PROFILE : `${PROFILE}-headless-${process.pid}`;
   await mkdir(profile, { recursive: true });
+  await chmod(profile, 0o700);
   const portFile = join(profile, 'DevToolsActivePort');
   await rm(portFile, { force: true });
   const child = spawn(program, [
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    // 한 번 쓰고 버리는 프로필이라 OS 암호 저장소가 필요 없다. 두면 접근 허용을 기다리다 멈출 수 있다.
-    ...(headless ? ['--headless=new', '--hide-scrollbars', '--use-mock-keychain', '--password-store=basic'] : []), url,
-  ], { detached: !headless, stdio: 'ignore' });
+    // 캡처에만 쓰는 프로필이라 OS 암호 저장소가 필요 없다. 두면 접근 허용을 기다리다 멈출 수 있고, 창을 숨길 때 로그인을 이어 쓰지 못한다.
+    '--use-mock-keychain', '--password-store=basic', ...(headless ? ['--headless=new', '--hide-scrollbars'] : []), url,
+  ], { detached: keep, stdio: 'ignore' });
   let failure;
   child.on('error', (error) => { failure = error; });
-  if (!headless) child.unref();
+  if (keep) child.unref();
   for (let i = 0; i < 100; i++) {
     if (failure) throw failure;
     const [port] = (await readFile(portFile, 'utf8').catch(() => '')).split('\n');
@@ -80,27 +81,73 @@ async function connect(port) {
   };
 }
 
-async function openedPort() {
+async function opened() {
   try {
-    const { port } = JSON.parse(await readFile(OPENED, 'utf8'));
-    await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) });
-    return port;
+    const saved = JSON.parse(await readFile(OPENED, 'utf8'));
+    await fetch(`http://127.0.0.1:${saved.port}/json/version`, { signal: AbortSignal.timeout(1000) });
+    return saved;
   } catch {
     return null;
   }
 }
 
-// 개발자가 직접 로그인할 수 있는 창을 띄운다. 창이 열려 있는 동안 shot이 이 창을 이어서 쓴다.
-export async function openBrowser(url) {
-  const running = await openedPort();
-  if (running) {
-    const page = await connect(running);
-    await page.send('Page.navigate', { url });
+async function visit(page, url) {
+  const loaded = page.once('Page.loadEventFired');
+  const { errorText } = await page.send('Page.navigate', { url });
+  if (errorText) throw new Error(`${url} 을 열지 못했습니다 (${errorText}). 개발 서버가 떠 있는지 확인하세요`);
+  // 먼저 열렸는데도 남은 시간만큼 명령이 끝나지 않는 일이 없게 한다(ref: false).
+  await Promise.race([loaded, sleep(20000, undefined, { ref: false })]);
+  await sleep(1000);
+}
+
+export async function closeBrowser({ onlyHidden = false } = {}) {
+  const running = await opened();
+  if (!running || (onlyHidden && !running.headless)) return false;
+  const page = await connect(running.port);
+  await page.send('Browser.close').catch(() => {});
+  page.close();
+  for (let i = 0; i < 50 && await opened(); i++) await sleep(100);
+  await rm(OPENED, { force: true });
+  return true;
+}
+
+// 로그인한 상태를 이어 쓰는 브라우저. 평소에는 창 없이 돌고, 사람이 직접 로그인해야 할 때만 show로 창을 띄운다.
+// 창과 창 없음을 오갈 때 로그인이 풀리지 않도록 쿠키를 옮긴다.
+export async function openBrowser(url, { show = false, steps = [], out }) {
+  let running = await opened();
+  let cookies = [];
+  if (running && !!running.headless === show) {
+    const page = await connect(running.port);
+    ({ cookies } = await page.send('Storage.getCookies'));
     page.close();
-    return;
+    await closeBrowser();
+    running = null;
   }
-  const { port } = await launch({ headless: false, url });
-  await writeFile(OPENED, JSON.stringify({ port }));
+  if (!running) {
+    const { port } = await launch({ headless: !show, keep: true });
+    running = { port, headless: !show };
+    await writeFile(OPENED, JSON.stringify(running));
+  }
+  const page = await connect(running.port);
+  try {
+    if (cookies.length) await page.send('Storage.setCookies', { cookies });
+    await page.send('Page.enable');
+    await visit(page, url);
+    if (show) return { window: true };
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    let failure;
+    try {
+      for (const step of steps) await runStep(page, step);
+      // 로그인 버튼을 누른 뒤 화면이 넘어갈 때까지 기다린다.
+      for (let i = 0; steps.length && i < 50 && await page.run(asksPassword).catch(() => true); i++) await sleep(200);
+      await sleep(500);
+    } catch (error) { failure = error.message; }
+    const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(out, Buffer.from(data, 'base64'));
+    return { image: out, needsLogin: await page.run(asksPassword), page: await page.run(() => ({ title: document.title, url: location.href })), ...(failure && { failure }) };
+  } finally {
+    page.close();
+  }
 }
 
 /* ---- 아래 함수들은 페이지 안에서 실행된다 ---- */
@@ -118,6 +165,7 @@ function installFinder() {
   };
 }
 const exists = (selector) => !!window.__revixFind(selector);
+const asksPassword = () => [...document.querySelectorAll('input[type=password]')].some((el) => el.getClientRects().length > 0);
 function act(kind, selector, value) {
   const el = window.__revixFind(selector);
   if (!el) throw new Error(`요소를 찾지 못했습니다: ${selector}`);
@@ -197,16 +245,24 @@ async function runStep(page, step) {
   const [, kind, rest] = /^(click|fill|wait):(.+)$/s.exec(step) ?? [];
   if (!kind) throw new Error(`알 수 없는 동작입니다: ${step} (click:선택자 | fill:선택자 => 값 | wait:밀리초 또는 선택자)`);
   if (kind === 'wait' && /^\d+$/.test(rest)) return sleep(Math.min(Number(rest), 30000));
-  const [selector, value] = kind === 'fill' ? rest.split(/ => (.*)/s) : [rest];
+  let [selector, value] = kind === 'fill' ? rest.split(/ => (.*)/s) : [rest];
   if (kind === 'fill' && value === undefined) throw new Error(`fill은 "fill:선택자 => 값" 형식입니다: ${step}`);
-  for (let i = 0; !(await page.run(exists, selector)); i++) {
+  // 비밀번호가 명령과 대화 기록에 남지 않도록 환경변수에서 읽을 수 있다.
+  const [, name] = /^env:([A-Za-z_]\w*)$/.exec(value ?? '') ?? [];
+  if (name) {
+    value = process.env[name];
+    if (!value) throw new Error(`환경변수 ${name} 이 비어 있습니다`);
+  }
+  // 화면이 넘어가는 중이면 앞서 심은 함수가 사라지므로 매번 다시 심는다.
+  const ready = async () => { await page.run(installFinder); return page.run(exists, selector); };
+  for (let i = 0; !(await ready().catch(() => false)); i++) {
     if (i >= 50) throw new Error(`10초 안에 나타나지 않았습니다: ${selector}`);
     await sleep(200);
   }
   if (kind !== 'wait') {
     await page.run(act, kind, selector, value);
     await sleep(400);
-    await page.run(installFinder);
+    await page.run(installFinder).catch(() => {});
   }
   return undefined;
 }
@@ -220,8 +276,8 @@ async function capture(page, area) {
 
 // out 이미지 옆에 번호 위치(out.json)와, 확인용으로 번호를 그려 넣은 이미지(out.marked.png)를 함께 남긴다.
 export async function takeShot({ url, out, marks = {}, boxes: given, steps = [], masks = [], clip, full, pad = 16, width = 1440, height = 900 }) {
-  const port = given ? null : await openedPort();
-  if (!url && !port) throw new Error('--url이 필요합니다. 열린 창의 지금 화면을 찍으려면 먼저 browser 명령으로 창을 여세요');
+  const port = given ? null : (await opened())?.port;
+  if (!url && !port) throw new Error('--url이 필요합니다. 로그인한 브라우저의 지금 화면을 찍으려면 먼저 browser 명령을 실행하세요');
   const browser = port ? null : await launch({ headless: true });
   let page;
   const errors = [];
@@ -233,11 +289,7 @@ export async function takeShot({ url, out, marks = {}, boxes: given, steps = [],
     await page.send('Runtime.enable');
     await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: given ? 1 : 2, mobile: false });
     if (url) {
-      const loaded = page.once('Page.loadEventFired');
-      const { errorText } = await page.send('Page.navigate', { url });
-      if (errorText) throw new Error(`${url} 을 열지 못했습니다 (${errorText}). 개발 서버가 떠 있는지 확인하세요`);
-      await Promise.race([loaded, sleep(20000)]);
-      await sleep(1000);
+      await visit(page, url);
     }
     await page.run(installFinder);
     for (const step of steps) await runStep(page, step);
@@ -264,7 +316,7 @@ export async function takeShot({ url, out, marks = {}, boxes: given, steps = [],
     page?.close();
     if (browser) {
       if (browser.child.exitCode === null) {
-        await Promise.race([new Promise((ok) => { browser.child.once('exit', ok); }), sleep(3000)]);
+        await Promise.race([new Promise((ok) => { browser.child.once('exit', ok); }), sleep(3000, undefined, { ref: false })]);
         browser.child.kill();
       }
       await rm(browser.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
