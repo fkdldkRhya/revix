@@ -109,10 +109,10 @@ const stateFile = (url, projectId, remote) => {
   return join(HOME, 'sync', `${createHash('sha256').update([url, projectId, remote, folder].join('\n')).digest('hex').slice(0, 16)}.json`);
 };
 
-async function writeJson(path, value) {
+export async function writeJson(path, value, indent) {
   await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
   const temp = `${path}.${process.pid}.tmp`;
-  await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+  await writeFile(temp, JSON.stringify(value, null, indent), { mode: 0o600 });
   await rename(temp, path);
 }
 

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { applyDefault, NOTICE, pickProject, sendInBackground, sessionStart, status, SYNC_OFF, toggle, undecided } from './auto.mjs';
 import { browserPath, installBrowser } from './browser.mjs';
 import { git, GENERATED, HOME, LINK_FILE, localOnly, nearest, numstat, pendingWork, registered, repoInfo, splitZ, Stop, syncCommits } from './commits.mjs';
 import { commitDay, findJargon, isDay, matchDaily, SOURCES, SPEC_STATUS, KINDS, NO_SCREEN, NO_SHOT, validateDaily, validateLinks, validateSpecPatch, validateSubmission } from './schema.mjs';
@@ -44,6 +45,9 @@ const HELP = `사용법: node revix.mjs <명령>
       --skip                  최근 30일 커밋을 정리하지 않기로 기록 (다시 묻지 않음)
   recap-check                 지난 커밋 요약 검사 및 확인용 요약 출력
   recap-push --confirm <코드> recap-check 확인 코드로 지난 커밋 요약 등록
+  auto                        알림과 자동 수집의 상태 확인
+  remind on|off               Claude Code를 열 때 등록하지 않은 커밋 알림 켜기/끄기
+  sync on|off                 Claude Code를 열 때 커밋 정보 자동 수집 켜기/끄기
   update                      스킬을 서버의 최신 버전으로 갱신`;
 
 const print = (value) => console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
@@ -114,9 +118,7 @@ async function matchProject(repo) {
   const mine = open.filter((p) => p.memberIds.includes(user.id)).map(brief);
 
   const pinned = JSON.parse(await readFile(join(repo.root, LINK_FILE), 'utf8').catch(() => '{}')).projectId;
-  const byPin = open.filter((p) => p.id === pinned);
-  const byRemote = repo.remote ? open.filter((p) => p.remotes.includes(repo.remote)) : [];
-  const found = byPin.length ? byPin : byRemote;
+  const found = pickProject(repo, projects, pinned);
   if (found.length === 1) return { status: 'matched', project: brief(found[0]), user: user.name };
   if (found.length > 1) return { status: 'ambiguous', candidates: found.map(brief), user: user.name };
 
@@ -597,6 +599,8 @@ const commands = {
       if (!match.project.mine) out.warning = '이 프로젝트의 담당자가 아니어서 등록할 수 없습니다. 관리자에게 담당자 지정을 요청하세요';
     }
     if (!browserPath()) out.tools = '화면 캡처용 브라우저가 없습니다. doctor --install 을 먼저 실행하세요';
+    const ask = await undecided();
+    if (ask.length) out.auto = { undecided: ask, notice: NOTICE, syncOff: SYNC_OFF, note: 'Claude Code를 열 때 하는 일을 아직 정하지 않았습니다. notice를 보여주고 알림(remind)과 자동 수집(sync)을 켤지 각각 물은 뒤 remind on|off, sync on|off를 실행하세요' };
     if (await outdated()) out.update = '새 버전의 스킬이 있습니다. update를 먼저 실행하세요';
     print(out);
   },
@@ -762,6 +766,11 @@ for ($i = 0; $i -lt 180; $i++) {
     });
   },
 
+  async remind([value]) { print(await toggle('remind', value)); },
+  async sync([value]) { print(await toggle('sync', value)); },
+  async auto(_, o) { print(o.default ? await applyDefault(o.new) : await status()); },
+  async 'session-start'(_, { send }) { await (send ? sendInBackground() : sessionStart()); },
+
   async 'files-check'() {
     const f = await loadFiles();
     print(f.text);
@@ -862,12 +871,16 @@ const flag = { type: 'boolean' };
 try {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Stop(`Node.js 22 이상이 필요합니다 (현재 ${process.version})`);
   const { positionals: [name, ...args], values } = parseArgs({
+    // 설정에 적힌 명령은 node -e로 이 파일을 부르므로, 넘길 값을 직접 정해 준다.
+    args: process.argv.slice(2),
     allowPositionals: true,
-    options: { description: text, from: text, to: text, skip: flag, working: flag, baseline: flag, out: text, url: text, mark: many, do: many, mask: many, box: many, clip: text, full: flag, install: flag, show: flag, close: flag, width: text, height: text, confirm: text },
+    options: { description: text, from: text, to: text, skip: flag, default: flag, new: flag, send: flag, working: flag, baseline: flag, out: text, url: text, mark: many, do: many, mask: many, box: many, clip: text, full: flag, install: flag, show: flag, close: flag, width: text, height: text, confirm: text },
   });
   if (!name || !Object.hasOwn(commands, name)) print(HELP);
   else await commands[name](args, values);
 } catch (error) {
+  // 알림이 실패했다고 Claude Code를 여는 화면에 오류가 뜨면 안 된다.
+  if (process.argv[2] === 'session-start') process.exit(0);
   if (!(error instanceof Stop) && process.env.REVIX_DEBUG) console.error(error);
   console.error(`오류: ${error.message}`);
   process.exitCode = 1;

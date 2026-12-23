@@ -39,9 +39,12 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'Number(process.versions.no
 fi
 
 DIR="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/revix"
+# 처음 설치하는 PC인지는 파일을 덮어쓰기 전에만 알 수 있다.
+NEW=''; [ -f "$DIR/scripts/revix.mjs" ] || NEW='--new'
 mkdir -p "$DIR"${dirsOf(paths).map((d) => ` "$DIR/${d}"`).join('')}
 ${paths.map((p) => `curl -fsSL "$SERVER/skill/files/${p}" -o "$DIR/${p}"`).join('\n')}
 echo "스킬을 설치했습니다: $DIR"
+node "$DIR/scripts/revix.mjs" auto --default $NEW || true
 
 # 이 스크립트는 파이프로 실행되므로 비밀번호는 터미널에서 직접 받는다.
 node "$DIR/scripts/revix.mjs" login "$SERVER" </dev/tty
@@ -64,9 +67,12 @@ if (-not $node -or [int](node -p 'process.versions.node.split(String.fromCharCod
 
 $Base = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $Dir = Join-Path $Base 'skills\\revix'
+$New = -not (Test-Path (Join-Path $Dir 'scripts\\revix.mjs'))
 New-Item -ItemType Directory -Force -Path $Dir${dirsOf(paths).map((d) => `, (Join-Path $Dir '${win(d)}')`).join('')} | Out-Null
 ${paths.map((p) => `Invoke-WebRequest -UseBasicParsing "$Server/skill/files/${p}" -OutFile (Join-Path $Dir '${win(p)}')`).join('\n')}
 Write-Host "스킬을 설치했습니다: $Dir"
+# 처음 설치하는 PC에서만 켠다. 이미 쓰던 PC는 /revix가 한 번 묻는다.
+if ($New) { node (Join-Path $Dir 'scripts\\revix.mjs') auto --default --new } else { node (Join-Path $Dir 'scripts\\revix.mjs') auto --default }
 
 node (Join-Path $Dir 'scripts\\revix.mjs') login $Server
 if ($LASTEXITCODE -eq 0) { node (Join-Path $Dir 'scripts\\revix.mjs') doctor --install }
