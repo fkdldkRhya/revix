@@ -10,7 +10,13 @@ export const SOURCES = { developer: '개발자 답변', commit: '커밋 메시�
 export const NO_SHOT = { none: '화면 없는 기능', same: '화면 동일 (동작만 변경)', absent: '해당 시점에 화면 없음', blocked: '화면 캡처 불가' };
 export const NO_SCREEN = '화면 없음';
 
-const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 500, rules: 50 };
+const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 500, rules: 50, daily: 2000 };
+
+// 커밋을 같은 것으로 볼지 비교할 때 쓰는 값. 스킬과 서버가 같은 방법으로 다듬어야 두 번 세지 않는다.
+export const cutSubject = (text) => String(text ?? '').trim().slice(0, 300).trim();
+export const plainEmail = (text) => String(text ?? '').trim().toLowerCase().slice(0, 200);
+export const isDay = (text) => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text)
+  && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text;
 
 // "고객 요청으로 수정했습니다"처럼 길이는 되지만 왜인지 알 수 없는 답을 걸러낸다.
 // 흔한 빈말을 지우고 남는 글자가 거의 없으면 내용이 없는 것으로 본다.
@@ -100,6 +106,8 @@ function sentence(c, path, text) {
   if (word) c.fail(path, `"${word}"처럼 모호한 표현은 사용할 수 없습니다. 화면에서 확인할 수 있는 구체적인 동작으로 작성하세요 ("${text}")`);
 }
 
+const readFiles = (c, path, value) => [...new Set(c.list(path, value, LIMIT.files).map((f, i) => c.text(`${path}[${i}]`, f, { max: 1000, required: true })))];
+
 function readSpecPatch(c, path, value) {
   const source = c.object(path, value);
   if (!Number.isInteger(source.baseRev) || source.baseRev < 0) {
@@ -129,6 +137,11 @@ function readSpecPatch(c, path, value) {
     }
     // 이 기능의 화면 사진. 쓰는 쪽에서는 파일 경로이고, 서버에 올릴 때 이미지 번호로 바뀐다.
     if (f.image !== undefined && f.image !== null) out.image = c.text(`${at}.image`, f.image, { max: 1000 });
+    // 이 기능을 확인할 때 본 파일. 이전 스킬은 보내지 않으므로 없으면 그대로 둔다.
+    if (f.files !== undefined && f.files !== null) out.files = readFiles(c, `${at}.files`, f.files);
+    if (code && out.files && !['group', 'name', 'description', 'screen', 'rules', 'image'].some((key) => out[key] !== undefined)) {
+      c.fail(at, '근거 파일만 바꿀 때는 files-push를 사용하세요');
+    }
     return out;
   });
   const titles = upsert.filter((f) => f.group && f.name).map((f) => `${f.group} > ${f.name}`);
@@ -223,6 +236,62 @@ function readChange(c, path, raw) {
   return change;
 }
 
+// 하루 요약: 한 날짜에 한 사람이 한 기능에서 한 일. 무엇을 했는지만 적는다.
+const readDaily = (c, path, value) => c.list(path, value, LIMIT.daily).map((raw, i) => {
+  const at = `${path}[${i}]`;
+  const source = c.object(at, raw);
+  if (!isDay(source.date)) c.fail(`${at}.date`, '날짜는 2026-01-31 형식으로 입력하세요');
+  if (source.feature === undefined || source.feature === '') c.fail(`${at}.feature`, '기능 코드를 입력하세요. 어느 기능에도 속하지 않으면 null로 입력하세요');
+  const commits = [...new Set(c.list(`${at}.commits`, source.commits, LIMIT.commits))];
+  if (!commits.length) c.fail(`${at}.commits`, '요약에 해당하는 커밋을 1개 이상 입력하세요');
+  if (commits.some((sha) => typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/.test(sha))) c.fail(`${at}.commits`, '커밋 번호를 7자 이상 입력하세요');
+  return {
+    date: source.date,
+    feature: source.feature === null || source.feature === undefined ? null : c.text(`${at}.feature`, source.feature, { max: 40 }),
+    text: c.text(`${at}.text`, source.text, { max: 500, required: true }),
+    commits,
+  };
+});
+
+// 요약에 적은 커밋이 정말 그 날짜에 한 사람이 만든 것인지 본다. find는 커밋 번호로 { id, email, day }를 찾아 준다.
+export function matchDaily(daily, find) {
+  const errors = [];
+  const unknown = [];
+  const seen = new Set();
+  const entries = daily.map((entry, i) => {
+    const found = entry.commits.map((sha) => { const commit = find(sha); if (!commit) unknown.push(sha); return commit; }).filter(Boolean);
+    const at = `daily[${i}]`;
+    if (found.some((commit) => commit.day !== entry.date)) errors.push(`${at}: ${entry.date}에 만들지 않은 커밋이 있습니다. 날짜별로 나누세요`);
+    const emails = new Set(found.map((commit) => commit.email));
+    if (emails.size > 1) errors.push(`${at}: 여러 사람의 커밋이 섞여 있습니다. 작성자별로 나누세요`);
+    const [email = ''] = emails;
+    const key = JSON.stringify([entry.date, entry.feature, email]);
+    if (found.length && seen.has(key)) errors.push(`${at}: 같은 날짜, 기능, 작성자의 요약이 이미 있습니다. 하나로 합치세요`);
+    seen.add(key);
+    return { ...entry, email, ids: [...new Set(found.map((commit) => commit.id))] };
+  });
+  return { errors, unknown, entries };
+}
+
+export function validateDaily(raw) {
+  const c = new Checker();
+  const value = readDaily(c, 'daily', raw);
+  return { errors: c.errors, value };
+}
+
+export function validateLinks(raw) {
+  const c = new Checker();
+  const value = c.list('links', raw, LIMIT.features).map((item, i) => {
+    const at = `links[${i}]`;
+    const source = c.object(at, item);
+    if (!Array.isArray(source.was)) c.fail(`${at}.was`, '고치기 전 근거 파일 목록이 필요합니다 (없었으면 [])');
+    if (!Array.isArray(source.files)) c.fail(`${at}.files`, '근거 파일 목록이 필요합니다');
+    return { code: c.text(`${at}.code`, source.code, { max: 20, required: true }), was: readFiles(c, `${at}.was`, source.was), files: readFiles(c, `${at}.files`, source.files) };
+  });
+  if (new Set(value.map((l) => l.code)).size !== value.length) c.fail('links', '중복된 기능이 있습니다');
+  return { errors: c.errors, value };
+}
+
 export function validateSpecPatch(raw) {
   const c = new Checker();
   const value = readSpecPatch(c, 'spec', raw);
@@ -261,12 +330,14 @@ export function validateSubmission(raw) {
           subject: c.text(`repo.commits[${i}].subject`, commit.subject, { max: 1000 }),
           author: c.text(`repo.commits[${i}].author`, commit.author, { max: 100 }),
           date: c.text(`repo.commits[${i}].date`, commit.date, { max: 40 }),
+          ...(typeof commit.email === 'string' && { email: plainEmail(commit.email) }),
         };
       }),
       working: Object.fromEntries(Object.entries(c.object('repo.working', repo.working ?? {}))
         .slice(0, LIMIT.files)
         .map(([file, blob]) => [file.slice(0, 1000), c.text(`repo.working[${file}]`, blob, { max: 64 })])),
     },
+    ...(source.daily !== undefined && source.daily !== null && { daily: readDaily(c, 'daily', source.daily) }),
   };
 
   const hasContent = value.changes.length || value.excluded.length;

@@ -67,6 +67,7 @@ async function readJson(req) {
 
 export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
   const store = createStore(db);
+  const { stats } = store;
   const manage = createManage(db, store.helpers);
   const ai = createAi({ db, dataDir, manage, helpers: store.helpers, options: aiOptions });
   const images = join(dataDir, 'images');
@@ -196,6 +197,16 @@ export function createApp({ db, dataDir, publicUrl, backup, aiOptions }) {
     ['PUT', /^\/api\/projects\/(\d+)\/spec$/, 'user', async ({ req, user, params }) => store.pushSpec(user, Number(params[0]), await readJson(req))],
     ['GET', /^\/api\/projects\/(\d+)\/features\/([\w-]+)$/, 'user', ({ params }) => store.feature(Number(params[0]), params[1])],
     ['GET', /^\/api\/projects\/(\d+)\/recorded$/, 'user', ({ params, query }) => store.recorded(Number(params[0]), query.get('remote') ?? '')],
+    ['GET', /^\/api\/projects\/(\d+)\/feature-files$/, 'user', ({ params, query }) => store.featureFiles(Number(params[0]), query.get('remote') ?? '')],
+    ['PUT', /^\/api\/projects\/(\d+)\/feature-files$/, 'user', async ({ req, user, params }) => store.pushFiles(user, Number(params[0]), await readJson(req))],
+    ['POST', /^\/api\/projects\/(\d+)\/commits$/, 'user', async ({ req, user, params }) => stats.collect(user, Number(params[0]), await readJson(req))],
+    ['GET', /^\/api\/projects\/(\d+)\/unsummarized$/, 'user', ({ user, params, query }) => stats.unsummarized(user, Number(params[0]), Object.fromEntries(query))],
+    ['POST', /^\/api\/projects\/(\d+)\/summaries$/, 'user', async ({ req, user, params }) => stats.addSummaries(user, Number(params[0]), await readJson(req))],
+    ['GET', /^\/api\/stats$/, 'user', ({ user }) => stats.overview(user)],
+    ['GET', /^\/api\/stats\/projects\/(\d+)$/, 'user', ({ user, params, query }) => stats.project(user, Number(params[0]), Object.fromEntries(query))],
+    ['PATCH', /^\/api\/summaries\/(\d+)$/, 'user', async ({ req, user, params }) => stats.editSummary(user, Number(params[0]), await readJson(req))],
+    ['DELETE', /^\/api\/summaries\/(\d+)$/, 'user', ({ user, params }) => stats.deleteSummary(user, Number(params[0]))],
+    ['PUT', /^\/api\/authors$/, 'admin', async ({ req, user }) => stats.linkAuthor(user, await readJson(req))],
     ['POST', /^\/api\/projects\/(\d+)\/submissions$/, 'user', async ({ req, user, params }) => store.submit(user, Number(params[0]), await readJson(req))],
     ['GET', /^\/api\/versions\/(\d+)$/, 'user', ({ params }) => store.version(Number(params[0]))],
     ['GET', /^\/api\/changes\/(\d+)$/, 'user', ({ params, user }) => store.change(user, Number(params[0]))],

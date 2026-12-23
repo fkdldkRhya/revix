@@ -3,3 +3,4 @@ data/
 node_modules/
 server.env
 revix-server.zip
+.dryforge/

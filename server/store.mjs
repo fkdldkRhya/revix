@@ -1,15 +1,11 @@
 import { createHash } from 'node:crypto';
-import { normalizeRemote, validateSpecPatch, validateSubmission } from '../skill/revix/scripts/schema.mjs';
+import { normalizeRemote, validateLinks, validateSpecPatch, validateSubmission } from '../skill/revix/scripts/schema.mjs';
 import { hashPassword } from './auth.mjs';
 import { needsSetup, now } from './db.mjs';
+import { HttpError } from './error.mjs';
+import { createStats } from './stats.mjs';
 
-export class HttpError extends Error {
-  constructor(status, message, extra = {}) {
-    super(message);
-    this.status = status;
-    this.extra = extra;
-  }
-}
+export { HttpError };
 
 export const requireText = (value, label, max) => {
   if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, `${label}을(를) 입력하세요`);
@@ -112,8 +108,22 @@ export function createStore(db) {
   const currentRev = (projectId) => db
     .get('SELECT COALESCE(MAX(rev), 0) AS rev FROM spec_revisions WHERE project_id = ?', projectId).rev;
 
+  const mark = (projectId, remote, kind, userId = 0) => db.run('INSERT OR IGNORE INTO repo_marks (project_id, remote, kind, user_id) VALUES (?, ?, ?, ?)', projectId, remote, kind, userId);
+
+  // 이 저장소에서 그 기능의 근거 파일을 통째로 바꾼다. 저장소 주소가 없으면 어느 저장소의 파일인지 알 수 없어 저장하지 않는다.
+  function saveFiles(projectId, remote, code, files) {
+    if (!remote || files === undefined) return;
+    db.run(`INSERT INTO feature_files (project_id, remote, feature_id, files) SELECT ?, ?, id, ? FROM features WHERE project_id = ? AND code = ?
+      ON CONFLICT DO UPDATE SET files = excluded.files`, projectId, remote, JSON.stringify(files), projectId, code);
+  }
+
+  const basisOf = (projectId, remote) => db.all(`SELECT f.code, b.files FROM feature_files b JOIN features f ON f.id = b.feature_id
+    WHERE b.project_id = ? AND b.remote = ? AND f.removed = 0 ORDER BY f.code`, projectId, remote).map((row) => ({ code: row.code, files: JSON.parse(row.files) })).filter((row) => row.files.length);
+
+  const stats = createStats(db, { project, writableProject, log, mark });
+
   // 트랜잭션 안에서만 부른다. 새 기능의 임시 이름(tempId)과 실제 코드의 대응표를 돌려준다.
-  function applySpec(user, projectId, patch) {
+  function applySpec(user, projectId, patch, remote) {
     const rev = currentRev(projectId);
     if (patch.baseRev !== rev) {
       throw new HttpError(409, `다른 사용자가 명세서를 수정했습니다 (기준 ${patch.baseRev}판, 최신 ${rev}판). 최신 명세서를 다시 받아 대조하세요`, { rev });
@@ -128,6 +138,7 @@ export function createStore(db) {
         db.run('INSERT INTO features (project_id, code, grp, name, description, screen, rules, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           projectId, code, feature.group, feature.name, feature.description, feature.screen, JSON.stringify(feature.rules), knownImage(feature.image ?? ''));
         if (feature.tempId) codes[feature.tempId] = code;
+        saveFiles(projectId, remote, code, feature.files);
         continue;
       }
       const row = db.get('SELECT * FROM features WHERE project_id = ? AND code = ?', projectId, feature.code);
@@ -135,6 +146,7 @@ export function createStore(db) {
       const merged = { ...readFeature(row), ...feature };
       db.run('UPDATE features SET grp = ?, name = ?, description = ?, screen = ?, rules = ?, image = ?, removed = 0 WHERE id = ?',
         merged.group, merged.name, merged.description, merged.screen, JSON.stringify(merged.rules), knownImage(merged.image), row.id);
+      saveFiles(projectId, remote, feature.code, feature.files);
     }
     for (const code of patch.remove) {
       const { changes } = db.run('UPDATE features SET removed = 1 WHERE project_id = ? AND code = ?', projectId, code);
@@ -150,6 +162,7 @@ export function createStore(db) {
 
   return {
     helpers: { project, writableProject, isMember, log, setMembers },
+    stats,
 
     tree() {
       const members = db.all('SELECT project_id AS projectId, user_id AS userId FROM project_members');
@@ -285,8 +298,49 @@ export function createStore(db) {
       const { errors, value } = validateSpecPatch(body);
       if (errors.length) throw new HttpError(422, '명세서 형식이 올바르지 않습니다', { errors });
       return db.transaction(() => {
-        const codes = applySpec(user, id, value);
+        const codes = applySpec(user, id, value, normalizeRemote(body.remote));
         return { rev: value.baseRev + 1, codes };
+      });
+    },
+
+    // 파일이 어느 기능의 것인지 짐작할 근거. 지난 이력은 저장해 두지 않고 읽을 때 세므로, 이력을 지우면 함께 사라진다.
+    featureFiles(id, rawRemote) {
+      project(id);
+      const remote = normalizeRemote(rawRemote);
+      const basis = basisOf(id, remote);
+      const counts = new Map();
+      for (const row of db.all(`SELECT f.code, c.files FROM changes c JOIN submissions s ON s.id = c.submission_id JOIN features f ON f.id = c.feature_id
+        WHERE c.project_id = ? AND s.remote = ? AND f.removed = 0`, id, remote)) {
+        for (const path of new Set(JSON.parse(row.files))) {
+          const key = `${row.code}\n${path}`;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+      return {
+        filled: basis.length > 0 || !!db.get("SELECT 1 FROM repo_marks WHERE project_id = ? AND remote = ? AND kind = 'files'", id, remote),
+        basis,
+        history: [...counts].map(([key, count]) => { const [code, ...path] = key.split('\n'); return { code, path: path.join('\n'), count }; }),
+      };
+    },
+
+    // 명세서의 판은 만들지 않고 근거 파일만 바꾼다. 받아 간 뒤에 동료가 고쳤으면 하나도 저장하지 않는다.
+    pushFiles(user, id, body) {
+      writableProject(user, id);
+      const remote = normalizeRemote(body.remote);
+      if (!remote) throw new HttpError(400, '저장소 주소가 없어 근거 파일을 저장할 수 없습니다');
+      const { errors, value } = validateLinks(body.links);
+      if (errors.length) throw new HttpError(422, '근거 파일 목록에 수정이 필요한 항목이 있습니다', { errors });
+      return db.transaction(() => {
+        const saved = new Map(basisOf(id, remote).map((row) => [row.code, row.files]));
+        const plain = (files) => JSON.stringify([...files].sort());
+        for (const link of value) {
+          if (!db.get('SELECT 1 FROM features WHERE project_id = ? AND code = ? AND removed = 0', id, link.code)) throw new HttpError(422, `명세서에 ${link.code} 기능이 없습니다`);
+          if (plain(saved.get(link.code) ?? []) !== plain(link.was)) throw new HttpError(409, `${link.code}의 근거 파일을 다른 사용자가 먼저 수정했습니다. files-check를 다시 실행하세요`);
+        }
+        for (const link of value) saveFiles(id, remote, link.code, link.files);
+        mark(id, remote, 'files');
+        log(user, '근거 파일 등록', `기능 ${value.length}개`, id);
+        return { ok: true };
       });
     },
 
@@ -327,9 +381,9 @@ export function createStore(db) {
 
     recorded(id, remote) {
       project(id);
-      return db.all(`SELECT to_sha AS sha, working, created_at AS createdAt FROM submissions
+      return db.all(`SELECT to_sha AS sha, commits, working, created_at AS createdAt FROM submissions
         WHERE project_id = ? AND remote = ? AND to_sha != '' ORDER BY id DESC LIMIT 200`, id, normalizeRemote(remote))
-        .map((row) => ({ ...row, working: JSON.parse(row.working) }));
+        .map((row) => ({ ...row, commits: JSON.parse(row.commits).map((c) => c.sha), working: JSON.parse(row.working) }));
     },
 
     submit(user, id, body) {
@@ -349,7 +403,7 @@ export function createStore(db) {
 
       return db.transaction(() => {
         const patched = !!value.spec && (value.spec.upsert.length > 0 || value.spec.remove.length > 0);
-        const codes = patched ? applySpec(user, id, value.spec) : {};
+        const codes = patched ? applySpec(user, id, value.spec, normalizeRemote(value.repo.remote)) : {};
         // 명세서에 사진을 직접 정한 기능은 그 사진을 그대로 둔다.
         const pinned = new Set((value.spec?.upsert ?? []).filter((f) => f.image).map((f) => f.code || codes[f.tempId]));
         const at = now();
@@ -363,7 +417,8 @@ export function createStore(db) {
           (project_id, version_id, author_id, hash, remote, branch, from_sha, to_sha, commits, working, excluded, spec_rev, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id, versionId, user.id, hash, normalizeRemote(repo.remote), repo.branch, repo.from, repo.to,
-        JSON.stringify(repo.commits), JSON.stringify(repo.working), JSON.stringify(value.excluded), currentRev(id), at).lastInsertRowid);
+        // 메일은 통계에만 쓴다. 여기 남기면 버전과 이력 화면의 응답에 섞여 나간다.
+        JSON.stringify(repo.commits.map(({ email, ...commit }) => commit)), JSON.stringify(repo.working), JSON.stringify(value.excluded), currentRev(id), at).lastInsertRowid);
 
         const changeIds = value.changes.map((change) => {
           const code = Object.hasOwn(codes, change.feature) ? codes[change.feature] : change.feature;
@@ -381,6 +436,8 @@ export function createStore(db) {
           JSON.stringify(change.items), change.items.filter((i) => i.specStatus === 'mismatch').length,
           JSON.stringify(change.files), JSON.stringify(change.commits), at).lastInsertRowid);
         });
+        stats.saveCommits(id, normalizeRemote(repo.remote), repo.commits.filter((c) => c.email !== undefined));
+        stats.saveDaily(user, id, (value.daily ?? []).map((d) => ({ ...d, feature: Object.hasOwn(codes, d.feature ?? '') ? codes[d.feature] : d.feature })), submissionId);
         // 이번 등록으로 새 판이 생겼으면 그 판에도 방금 바뀐 사진이 남게 한다.
         if (patched) db.run('UPDATE spec_revisions SET features = ? WHERE project_id = ? AND rev = ?', JSON.stringify(activeFeatures(id)), id, currentRev(id));
         log(user, '이력 등록', value.changes.length ? value.changes.map((c) => c.title).join(', ') : '변경 없음으로 기록', id);

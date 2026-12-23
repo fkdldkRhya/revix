@@ -196,6 +196,66 @@ CREATE TABLE IF NOT EXISTS ai_diffs (
   created_at TEXT NOT NULL,
   PRIMARY KEY (project_id, from_rev, to_rev)
 ) WITHOUT ROWID;
+-- 기능별 근거 파일. 같은 경로가 여러 저장소에 있을 수 있어 저장소별로 나눈다.
+CREATE TABLE IF NOT EXISTS feature_files (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  remote TEXT NOT NULL,
+  feature_id INTEGER NOT NULL REFERENCES features(id) ON DELETE CASCADE,
+  files TEXT NOT NULL,
+  PRIMARY KEY (project_id, remote, feature_id)
+) WITHOUT ROWID;
+-- 저장소마다 한 번만 묻는 일을 마쳤는지. user_id가 0이면 모두에게, 아니면 그 사람에게만 해당한다.
+CREATE TABLE IF NOT EXISTS repo_marks (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  remote TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  user_id INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, remote, kind, user_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS commits (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  author TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  UNIQUE (project_id, email, at, subject)
+);
+CREATE INDEX IF NOT EXISTS commits_by_day ON commits(project_id, day);
+-- 리베이스하면 같은 커밋의 번호가 바뀐다. 알게 된 번호를 모두 남긴다.
+CREATE TABLE IF NOT EXISTS commit_shas (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sha TEXT NOT NULL,
+  remote TEXT NOT NULL,
+  commit_id INTEGER NOT NULL REFERENCES commits(id) ON DELETE CASCADE,
+  PRIMARY KEY (project_id, sha, remote)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS commit_shas_by_commit ON commit_shas(commit_id);
+-- user_id가 비어 있으면 관리자가 연결을 해제한 메일이라 자동으로 다시 연결하지 않는다.
+CREATE TABLE IF NOT EXISTS author_emails (
+  email TEXT PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS summaries (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  submission_id INTEGER REFERENCES submissions(id) ON DELETE CASCADE,
+  feature_id INTEGER REFERENCES features(id),
+  day TEXT NOT NULL,
+  email TEXT NOT NULL,
+  text TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS summaries_by_day ON summaries(project_id, day);
+CREATE INDEX IF NOT EXISTS summaries_by_submission ON summaries(submission_id);
+CREATE TABLE IF NOT EXISTS summary_commits (
+  summary_id INTEGER NOT NULL REFERENCES summaries(id) ON DELETE CASCADE,
+  commit_id INTEGER NOT NULL REFERENCES commits(id) ON DELETE CASCADE,
+  PRIMARY KEY (summary_id, commit_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS summary_commits_by_commit ON summary_commits(commit_id);
 `;
 
 export const now = () => new Date().toISOString();
