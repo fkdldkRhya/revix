@@ -34,6 +34,7 @@ before(async () => {
     await draw(page, 'soft', `${box(400, 300)}<div style="left:600px;top:60px;width:160px;height:90px;background:#f0f0f4"></div>`);
     await draw(page, 'shifted', `<style>div{transform:translateX(.2px)}</style>${box(400, 300)}`);
     await draw(page, 'other', '<div style="inset:0;background:#123"></div>');
+    await draw(page, 'long', `${box(400, 300)}<div style="left:80px;top:120px;width:80px;height:380px;background:#246"></div>`);
     await draw(page, 'tall', box(400, 300));
   });
 });
@@ -55,6 +56,12 @@ test('같은 그림과 번호 안의 변화, 글자 가장자리의 흔들림은
   assert.deepEqual((await run('moved', [{ x: 9, y: 79, w: 12, h: 7 }])).areas, []);
   assert.deepEqual((await run('shifted')).areas, []);
   assert.equal((await run('soft')).areas.length, 1);
+});
+
+test('번호를 붙인 곳에 바로 이어진 변화도 번호 밖이면 알린다', { skip }, async () => {
+  const { areas } = await run('long', [{ x: 10, y: 20, w: 10, h: 5 }]);
+  assert.equal(areas.length, 1);
+  assert.ok(areas[0].y > 25 && areas[0].y + areas[0].h > 80, JSON.stringify(areas));
 });
 
 test('크기가 다르거나 대부분 달라졌거나 파일이 깨졌으면 까닭을 알려준다', { skip }, async () => {

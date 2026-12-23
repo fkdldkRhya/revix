@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { applyDefault, NOTICE, pickProject, sendInBackground, sessionStart, status, SYNC_OFF, toggle, undecided } from './auto.mjs';
 import { browserPath, installBrowser } from './browser.mjs';
-import { git, GENERATED, HOME, LINK_FILE, localOnly, nearest, numstat, pendingWork, registered, repoInfo, splitZ, Stop, syncCommits } from './commits.mjs';
+import { git, GENERATED, HOME, LINK_FILE, localOnly, nearest, numstat, pendingWork, registered, repoInfo, splitZ, Stop, syncCommits, syncRange } from './commits.mjs';
 import { commitDay, findJargon, isDay, matchDaily, SOURCES, SPEC_STATUS, KINDS, NO_SCREEN, NO_SHOT, validateDaily, validateLinks, validateSpecPatch, validateSubmission } from './schema.mjs';
 
 const CONFIG = join(HOME, 'config.json');
@@ -184,10 +184,11 @@ function versionCandidate(root) {
 }
 
 // 커밋 정보를 보내고, 그 가운데 아직 요약하지 않은 것을 받는다. 커밋 정보가 안 가도 이력 등록은 할 수 있어야 하므로 여기서 멈추지 않는다.
-async function sync({ repo, project }) {
+async function sync({ repo, project }, range) {
   try {
     const { url } = await config();
-    await syncCommits({ url, projectId: project.id, remote: repo.remote, post: (path, body) => api('POST', path, body) });
+    const to = { url, projectId: project.id, remote: repo.remote, post: (path, body) => api('POST', path, body) };
+    await (range ? syncRange({ ...to, ...range }) : syncCommits(to));
     return '';
   } catch (error) { return `커밋 정보를 서버에 보내지 못했습니다: ${error.message}`; }
 }
@@ -215,9 +216,13 @@ async function collect({ from, working, baseline }) {
   const syncWarning = project.mine ? await sync(ctx) : '';
   const warn = syncWarning && { syncWarning };
 
+  const links = await api('GET', `/api/projects/${project.id}/feature-files?remote=${encodeURIComponent(repo.remote)}`);
+  const basisNeeded = repo.remote && project.specRev && project.mine && !links.filled
+    && { basisNeeded: { file: paths.links, note: '명세서는 있지만 이 저장소의 근거 파일이 없습니다. 이번 등록을 마친 뒤 기능별 파일 목록을 만들어 files-check로 확인받으세요' } };
+
   if (baseline) {
     const res = await api('POST', `/api/projects/${project.id}/submissions`, { repo: { remote: repo.remote, branch, to: head } });
-    return { status: 'baseline', message: `${head.slice(0, 7)} 커밋을 기준점으로 등록했습니다. 다음부터는 이후 변경 사항만 수집합니다`, submission: res.id, ...warn, ...await backlog(ctx),
+    return { status: 'baseline', message: `${head.slice(0, 7)} 커밋을 기준점으로 등록했습니다. 다음부터는 이후 변경 사항만 수집합니다`, submission: res.id, ...warn, ...basisNeeded, ...await backlog(ctx),
       ...(!project.specRev && { specNeeded: { from: head, note: '기능 명세서가 없습니다. 현재 코드 기준으로 1판을 작성하세요' } }) };
   }
 
@@ -256,22 +261,20 @@ async function collect({ from, working, baseline }) {
       changed = [...changed.filter((f) => f.path !== file.path), { ...file, uncommitted: true }];
     }
   }
-  const links = await api('GET', `/api/projects/${project.id}/feature-files?remote=${encodeURIComponent(repo.remote)}`);
-  const basisNeeded = repo.remote && project.specRev && project.mine && !links.filled
-    && { basisNeeded: { file: paths.links, note: '명세서는 있지만 이 저장소의 근거 파일이 없습니다. 이번 등록을 마친 뒤 기능별 파일 목록을 만들어 files-check로 확인받으세요' } };
   if (!commits.length && !changed.length) {
     return { status: 'nothing', message: '마지막 등록 이후 새 커밋이 없습니다', uncommittedFiles: dirty.map((f) => f.path), ...warn, ...basisNeeded, ...await backlog(ctx) };
   }
 
   const days = commits.map((c) => commitDay(c.date)).filter(Boolean).sort();
-  const open = days.length && !syncWarning ? new Set((await unsummarized(ctx, days[0], days.at(-1))).commits.flatMap((c) => c.shas)) : null;
-  const listed = commits.map((c) => ({ ...c, ...((!commitDay(c.date) || (open && !open.has(c.sha))) && { summarized: true }) }));
+  // 요약했다고 서버가 알려준 것만 뺀다. 서버가 모르는 커밋은 아직 요약하지 않은 것이다. 날짜를 읽을 수 없는 커밋은 통계에 넣을 수 없어 함께 뺀다.
+  const done = new Set(days.length && !syncWarning ? (await unsummarized(ctx, days[0], days.at(-1))).summarized ?? [] : []);
+  const listed = commits.map((c) => ({ ...c, ...((!commitDay(c.date) || done.has(c.sha)) && { summarized: true }) }));
 
   const generated = changed.filter((f) => GENERATED.test(f.path));
   const related = relatedFeatures(links, changed.filter((f) => !generated.includes(f)).map((f) => f.path));
   const result = {
     status: 'ok', project: project.name, ...versionCandidate(repo.root),
-    diffBase: base, commits: listed, files: changed.filter((f) => !generated.includes(f)).map((f) => ({ ...f, ...(related[f.path] && { related: related[f.path] }) })),
+    diffBase: base, commits: listed, files: changed.filter((f) => !generated.includes(f)).map((f) => ({ ...f, ...(related[f.path] && { related: related[f.path].slice(0, MAX_RELATED) }) })),
     autoExcluded: generated.map((f) => f.path),
     uncommittedNotIncluded: working ? [] : dirty.map((f) => f.path),
   };
@@ -295,7 +298,7 @@ function relatedFeatures({ basis, history }, files) {
   for (const path of files) {
     const codes = new Set(rules.filter((r) => r.plain.has(path) || r.patterns.some((p) => p.test(path))).map((r) => r.code));
     for (const row of [...(past.get(path) ?? [])].sort((a, b) => b.count - a.count)) codes.add(row.code);
-    if (codes.size) out[path] = [...codes].slice(0, MAX_RELATED);
+    if (codes.size) out[path] = [...codes];
   }
   return out;
 }
@@ -365,7 +368,7 @@ function relatedNotes({ value, related, features }) {
   const lost = Object.entries(related).filter(([, codes]) => !codes.some((code) => used.has(code)));
   if (!lost.length) return [];
   const nameOf = (code) => `${features.find((f) => f.code === code)?.name ?? code}(${code})`;
-  return ['## 확인: 관련 기능이 이번 이력에 없는 파일 (등록은 가능합니다)', ...lost.slice(0, 30).map(([path, codes]) => `- ${path}: ${codes.map(nameOf).join(', ')}`), ...(lost.length > 30 ? [`- 외 ${lost.length - 30}개`] : []), ''];
+  return ['## 확인: 관련 기능이 이번 이력에 없는 파일 (등록은 가능합니다)', ...lost.slice(0, 30).map(([path, codes]) => `- ${path}: ${codes.slice(0, MAX_RELATED).map(nameOf).join(', ')}`), ...(lost.length > 30 ? [`- 외 ${lost.length - 30}개`] : []), ''];
 }
 
 async function loadDraft() {
@@ -374,6 +377,8 @@ async function loadDraft() {
   const collected = await readJsonFile(ctx.files.collect);
   const all = collected.repo.files;
   const expand = (list) => (Array.isArray(list) ? [...new Set(list.flatMap((f) => (typeof f === 'string' && f.includes('*') ? all.filter((path) => toPattern(f).test(path)) : [f])))] : list);
+
+  if (collected.repo.commits.some((c) => c.email === undefined)) throw new Stop('이전 버전의 스킬로 모은 결과입니다. collect를 다시 실행하세요. 작성하던 문서는 그대로 남습니다');
 
   const problems = [];
   for (const [i, change] of (draft.changes ?? []).entries()) {
@@ -421,6 +426,9 @@ async function loadDraft() {
   return { ...ctx, value, images, features, related: collected.related ?? {}, commits: collected.repo.commits, errors: [...problems, ...errors], code: digest.digest('hex').slice(0, 8) };
 }
 
+// 근거 파일을 보내면 이 저장소의 목록이 통째로 바뀌므로 승인할 때 보여야 한다.
+const basisLine = (f) => (f.files ? [`- 근거 파일 (이 목록으로 바뀜): ${f.files.join(', ') || '없음'}`] : []);
+
 // 명세서는 언제나 같은 모양으로 보여준다. 이미 있는 기능은 바뀌는 칸만 전과 후를 나란히 적는다.
 function specLines(patch, features) {
   const known = new Map(features.map((f) => [f.code, f]));
@@ -428,7 +436,7 @@ function specLines(patch, features) {
   const fresh = patch.upsert.filter((f) => !f.code);
   for (const [group, list] of Map.groupBy(fresh, (f) => f.group)) {
     lines.push(`### ${group}`);
-    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 기능 설명: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 이미지: ${f.image || '없음'}`, '');
+    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 기능 설명: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 이미지: ${f.image || '없음'}`, ...basisLine(f), '');
   }
   for (const f of patch.upsert.filter((x) => x.code)) {
     const was = known.get(f.code);
@@ -440,7 +448,7 @@ function specLines(patch, features) {
     if (f.rules) {
       lines.push(...(was?.rules ?? []).filter((r) => !f.rules.includes(r)).map((r) => `- 삭제된 규칙: ${r}`), ...f.rules.filter((r) => !was?.rules.includes(r)).map((r) => `- 추가된 규칙: ${r}`));
     }
-    lines.push('');
+    lines.push(...basisLine(f), '');
   }
   for (const code of patch.remove) lines.push(`**${known.get(code)?.name ?? code}** (${code} 삭제)`, '');
   const jargon = patch.upsert.flatMap((f) => { const words = findJargon([f.name, f.description, ...(f.rules ?? [])].filter(Boolean).join(' ')); return words.length ? [`- ${f.name ?? f.code}: ${words.join(', ')}`] : []; });
@@ -492,6 +500,10 @@ async function loadSpec(file) {
   const skipped = Array.isArray(raw.skipped) ? raw.skipped.filter((s) => s?.screen && s?.reason) : [];
   if (value.baseRev === 0 && !Array.isArray(raw.skipped)) errors.push('skipped: 첫 명세서에는 확인한 화면 중 제외된 항목과 사유가 필요합니다. 없으면 빈 배열([])로 입력하세요');
   const basis = value.baseRev === 0 ? await specBasis(ctx, raw, skipped, errors) : [];
+  if (value.baseRev !== 0 && value.upsert.some((f) => f.files?.length)) {
+    const tree = splitZ(git(['ls-tree', '-r', '--name-only', '-z', '--full-tree', 'HEAD']));
+    value.upsert.forEach((f, i) => { for (const path of missing(f.files, tree)) errors.push(`spec.upsert[${i}].files: 저장소에 없는 파일입니다 (${path})`); });
+  }
   if (errors.length) throw new Stop(`수정이 필요한 항목이 ${errors.length}개 있습니다\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   const digest = createHash('sha256').update(JSON.stringify([ctx.project.id, value, skipped, basis]));
   for (const file of Object.keys(images).sort()) digest.update(images[file]);
@@ -797,7 +809,7 @@ for ($i = 0; $i -lt 180; $i++) {
     const until = to ?? localDay();
     const start = from ?? (to ? new Date(Date.parse(`${to}T00:00:00Z`) - (RECAP_DAYS - 1) * 86400000 || 0).toISOString().slice(0, 10) : localDay(RECAP_DAYS - 1));
     if (!isDay(start) || !isDay(until) || start > until) throw new Stop('날짜는 --from 2026-01-01 --to 2026-01-31 형식으로 입력하세요');
-    const warning = await sync(ctx);
+    const warning = await sync(ctx, { from: start, to: until });
     if (warning) throw new Stop(warning);
     const { commits } = await unsummarized(ctx, start, until);
     const here = localOnly(commits.flatMap((c) => c.shas));

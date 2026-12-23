@@ -210,6 +210,22 @@ test('자동 수집을 켜면 뒤에서 모든 브랜치의 커밋을 나눠 보
   assert.equal((await s.call(s.me, 'GET', '/api/stats')).body.mine.emails[0], 'me@example.com');
 });
 
+test('등록이 200번 쌓인 저장소에서도 알림이 3초 안에 나온다', async () => {
+  await run('sync', 'off');
+  await run('remind', 'on');
+  s.git('checkout', '-q', 'bulk');
+  const shas = s.git('log', '-201', '--format=%H').split('\n').slice(1);
+  for (const sha of shas) s.db.run(`INSERT INTO submissions (project_id, author_id, hash, remote, branch, from_sha, to_sha, commits, working, excluded, spec_rev, created_at)
+    VALUES (?, ?, ?, 'example.com/a/b', 'bulk', '', ?, '[]', '{"a.js":"0"}', '[]', 0, ?)`, s.id, s.me.id, sha, sha, new Date().toISOString());
+  s.commit('late.js', '1', '늦은 작업');
+  forget();
+  const start = performance.now();
+  const out = await session();
+  const ms = performance.now() - start;
+  assert.match(out.systemMessage, /내 커밋이 1개/);
+  assert.ok(ms < 3000, `${ms}`);
+});
+
 test('서버가 꺼져 있어도 바로 끝난다', async () => {
   forget();
   const port = await new Promise((done) => { const t = createServer().listen(0, '127.0.0.1', () => { const { port: p } = t.address(); t.close(() => done(p)); }); });

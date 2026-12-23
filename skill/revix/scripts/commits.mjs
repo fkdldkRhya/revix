@@ -12,12 +12,17 @@ export const LINK_FILE = '.revix.json';
 export const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|composer\.lock|Gemfile\.lock|poetry\.lock|Cargo\.lock|gradle\.lockfile)$|\.min\.(js|css)$|\.(js|css)\.map$/;
 const FIRST_DAYS = 365;
 const BATCH = 1000;
+const FULL_EVERY = 7 * 86400000;
 
-let gitTimeout;
-export const limitGit = (ms) => { gitTimeout = ms; };
+// git을 여러 번 부르더라도 모두 합쳐 이 시간을 넘기지 않는다. Claude Code를 여는 것을 붙잡지 않기 위해서다.
+let deadline;
+export const limitGit = (ms) => { deadline = Date.now() + ms; };
 export function git(args, { optional = false, input } = {}) {
+  const timeout = deadline && deadline - Date.now();
+  if (timeout <= 0) throw new Stop('git 응답이 늦어 중단했습니다');
   try {
-    return execFileSync('git', args, { encoding: 'utf8', input, timeout: gitTimeout, windowsHide: true, maxBuffer: 256 * 1024 * 1024, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    // 서명 확인을 켜 둔 PC에서는 커밋 목록 사이에 서명 글이 끼어들므로 끈다.
+    return execFileSync('git', ['-c', 'log.showSignature=false', ...args], { encoding: 'utf8', input, timeout, windowsHide: true, maxBuffer: 256 * 1024 * 1024, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
   } catch (error) {
     if (optional) return null;
     throw new Stop(`git ${args[0]} 실패: ${String(error.stderr || error.message).trim()}`);
@@ -67,9 +72,10 @@ export function registered(recorded) {
 }
 
 export function nearest(tips) {
-  const reach = new Set(tips.map((sha) => git(['merge-base', sha, 'HEAD'], { optional: true })?.trim()).filter(Boolean));
-  if (!reach.size) return null;
-  return [...reach].map((sha) => [sha, Number(git(['rev-list', '--count', `${sha}..HEAD`]))]).sort((a, b) => a[1] - b[1])[0][0];
+  // 등록이 수백 번 쌓여도 git은 한 번만 부른다. HEAD에서 볼 때 등록된 커밋들과 갈라진 자리를 모두 찾아 준다.
+  const reach = tips.length ? (git(['merge-base', '--all', 'HEAD', ...tips], { optional: true }) ?? '').split('\n').filter(Boolean) : [];
+  if (reach.length < 2) return reach[0] ?? null;
+  return reach.map((sha) => [sha, Number(git(['rev-list', '--count', `${sha}..HEAD`]))]).sort((a, b) => a[1] - b[1])[0][0];
 }
 
 // base 이후 HEAD까지의 커밋과, 이력에 남길 파일. 커밋마다 건드린 파일도 함께 돌려준다.
@@ -84,8 +90,9 @@ export function pendingWork({ base, exclude, recorded }) {
   }
   const touched = new Set([...touches.values()].flatMap((files) => [...files]));
   // 앞서 '커밋 전 상태'로 이미 등록한 파일이 그대로 커밋됐다면 다시 묻지 않는다.
-  const already = (path) => recorded.some((r) => Object.hasOwn(r.working, path)
-    && r.working[path] === (git(['rev-parse', '--verify', '-q', `HEAD:${path}`], { optional: true })?.trim() ?? 'deleted'));
+  const kept = recorded.map((r) => r.working).filter((w) => Object.keys(w).some((path) => touched.has(path)));
+  const now = new Map(kept.length ? splitZ(git(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'])).map((row) => { const at = row.indexOf('\t'); return [row.slice(at + 1), row.slice(0, at).split(' ')[2]]; }) : []);
+  const already = (path) => kept.some((w) => Object.hasOwn(w, path) && w[path] === (now.get(path) ?? 'deleted'));
   const changed = numstat(git(['diff', '--numstat', '-z', '--no-renames', base, 'HEAD'])).filter((f) => f.path !== LINK_FILE && touched.has(f.path) && !already(f.path));
   return { commits, changed, touches };
 }
@@ -116,13 +123,29 @@ export async function writeJson(path, value, indent) {
   await rename(temp, path);
 }
 
+const branchTips = () => [...new Set([git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { optional: true })?.trim(), ...git(['for-each-ref', '--format=%(objectname)', 'refs/heads']).split('\n')].filter(Boolean))];
+
+// 개발자가 말한 기간의 커밋을 보낸다. 1년보다 오래된 커밋도 정리할 수 있어야 하므로 어디까지 보냈는지는 보지 않는다. 다시 보내도 늘지 않는다.
+export async function syncRange({ projectId, remote, from, to, post }) {
+  const tips = branchTips();
+  if (!tips.length) return;
+  const since = new Date(Date.parse(`${from}T00:00:00Z`) - 2 * 86400000).toISOString().slice(0, 10);
+  const commits = readLog([`--since=${since}`, '--stdin'], tips.join('\n')).filter((c) => { const day = commitDay(c.date); return day && day >= from && day <= to; });
+  for (let i = 0; i < commits.length; i += BATCH) await post(`/api/projects/${projectId}/commits`, { remote, email: myEmail(), commits: commits.slice(i, i + BATCH) });
+}
+
 // 모든 로컬 브랜치의 커밋 정보를 보낸다. 어디까지 보냈는지는 날짜가 아니라 커밋 번호로 기억한다. 나중에 받은 커밋의 날짜가 더 이를 수 있다.
 export async function syncCommits({ url, projectId, remote, post }) {
   const file = stateFile(url, projectId, remote);
   const saved = JSON.parse(await readFile(file, 'utf8').catch(() => '{}'));
-  const tips = [...new Set([git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { optional: true })?.trim(), ...git(['for-each-ref', '--format=%(objectname)', 'refs/heads']).split('\n')].filter(Boolean))];
+  const tips = branchTips();
   if (!tips.length) return { sent: 0, added: 0 };
-  const known = [...localOnly(saved.tips ?? [])];
+  // 서버를 백업으로 되돌렸거나 일부만 받아 둔 저장소를 마저 받았으면, 기억한 것과 달리 서버에 없는 커밋이 생긴다. 가끔 처음부터 다시 보내 메운다.
+  const shallow = await readFile(git(['rev-parse', '--git-path', 'shallow']).trim(), 'utf8').catch(() => '');
+  const cut = shallow && createHash('sha256').update(shallow).digest('hex').slice(0, 16);
+  const trust = saved.cut === cut && Date.now() - (saved.fullAt ?? 0) < FULL_EVERY;
+  const known = trust ? [...localOnly(saved.tips ?? [])] : [];
+  const fullAt = known.length ? saved.fullAt : Date.now();
   const input = [...tips, ...known.map((sha) => `^${sha}`)].join('\n');
   const since = Date.now() - FIRST_DAYS * 86400000;
   const sentBefore = new Set(saved.sent ?? []);
@@ -136,9 +159,9 @@ export async function syncCommits({ url, projectId, remote, post }) {
       added += (await post(`/api/projects/${projectId}/commits`, { remote, email, commits: part })).added;
       part.forEach((c) => sentBefore.add(c.sha));
       // 중간에 끊겨도 다음에는 여기서부터 이어 보낸다.
-      if (i + BATCH < commits.length) await writeJson(file, { tips: known, sent: [...sentBefore], email });
+      if (i + BATCH < commits.length) await writeJson(file, { tips: known, sent: [...sentBefore], email, cut, fullAt: saved.fullAt });
     }
   }
-  await writeJson(file, { tips, sent: [], email });
+  await writeJson(file, { tips, sent: [], email, cut, fullAt });
   return { sent: commits.length, added };
 }

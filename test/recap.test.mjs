@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { codeIn, dailyOf, feature, startCli } from './helper.mjs';
@@ -22,6 +22,7 @@ after(() => s.stop());
 test('기준점만 등록해도 커밋이 모이고, 지난 30일 정리와 근거 파일 채우기를 안내한다', async () => {
   const got = await s.json('collect', '--baseline');
   assert.equal(got.backlog.commits, 2);
+  assert.ok(got.basisNeeded.file);
   const none = await s.json('collect');
   assert.equal(none.status, 'nothing');
   assert.ok(none.basisNeeded.file);
@@ -129,4 +130,59 @@ test('정리를 거절하면 다시 묻지 않는다', async () => {
   assert.equal((await s.json('collect')).backlog.commits, 1);
   await s.cli('recap', '--skip');
   assert.equal((await s.json('collect')).backlog, undefined);
+});
+
+test('요약했다고 확인된 커밋만 빼고, 서버가 모르는 오래된 커밋은 요약을 요구한다', async () => {
+  const got = await s.json('collect', '--from', 'root');
+  const old = got.commits.find((c) => c.subject === '아주 오래된 커밋');
+  assert.equal(old.summarized, undefined);
+  assert.equal(got.commits.find((c) => c.subject === '셋').summarized, true);
+  write(got.draftFile, { version: 'v4', excluded, daily: [] });
+  await fails(s.cli('check'), /아주 오래된 커밋/);
+  // 이전 스킬이 모은 결과에는 메일이 없어 요약을 저장할 수 없다.
+  const file = join(got.workDir, 'collect.json');
+  const saved = JSON.parse(readFileSync(file));
+  saved.repo.commits.forEach((c) => { delete c.email; });
+  write(file, saved);
+  await fails(s.cli('check'), /collect를 다시 실행하세요/);
+});
+
+test('기간을 말하면 1년이 넘은 커밋도 정리한다', async () => {
+  const day = (ago) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+  const got = await s.json('recap', '--from', day(502), '--to', day(498));
+  assert.deepEqual(got.commits.map((c) => c.subject), ['아주 오래된 커밋']);
+});
+
+test('서버를 백업으로 되돌리거나 나머지 기록을 받으면 빠진 커밋을 다시 보낸다', async () => {
+  const count = () => s.db.get('SELECT COUNT(*) AS n FROM commits').n;
+  s.db.run('DELETE FROM summaries');
+  s.db.run('DELETE FROM commits');
+  await s.json('collect');
+  assert.equal(count(), 0, '평소에는 새 커밋만 보낸다');
+  const folder = join(s.home, '.revix/sync');
+  const file = join(folder, readdirSync(folder)[0]);
+  const saved = JSON.parse(readFileSync(file));
+  write(file, { ...saved, fullAt: Date.now() - 8 * 86400000 });
+  await s.json('collect');
+  assert.ok(count() > 5, String(count()));
+  s.db.run('DELETE FROM commits');
+  write(file, { ...saved, cut: '얕은 복제였을 때' });
+  await s.json('collect');
+  assert.ok(count() > 5);
+});
+
+test('git 서명 표시를 켠 PC에서도 커밋을 읽는다', async () => {
+  s.git('config', 'log.showSignature', 'true');
+  s.commit('sign.js', '1', '서명 설정');
+  const got = await s.json('collect');
+  assert.equal(got.syncWarning, undefined);
+  assert.ok(got.commits.some((c) => c.subject === '서명 설정'));
+});
+
+test('새 판에서 근거 파일이 바뀌면 승인 전에 보여주고, 없는 파일은 거절한다', async () => {
+  const { rev, specFile } = await s.json('spec');
+  write(specFile, { baseRev: rev, note: '설명 수정', upsert: [{ code: 'F-001', description: '새 주문을 등록한다', files: ['없는파일.js'] }] });
+  await fails(s.cli('spec-check'), /저장소에 없는 파일입니다/);
+  write(specFile, { baseRev: rev, note: '설명 수정', upsert: [{ code: 'F-001', description: '새 주문을 등록한다', files: ['one.js'] }] });
+  assert.match(await s.cli('spec-check'), /근거 파일 \(이 목록으로 바뀜\): one\.js/);
 });

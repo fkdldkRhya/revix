@@ -139,6 +139,9 @@ export function createStats(db, { project, writableProject, log, mark }) {
           AND NOT EXISTS (SELECT 1 FROM summary_commits s WHERE s.commit_id = c.id) ORDER BY c.at, c.id`, id, from, to, remote);
       return {
         backlogDone: !!db.get("SELECT 1 FROM repo_marks WHERE project_id = ? AND remote = ? AND kind = 'backlog' AND user_id IN (0, ?)", id, remote, user.id),
+        // 스킬이 "이미 요약함"과 "서버에 아직 없음"을 구분할 수 있게 요약된 번호도 알려준다.
+        summarized: db.all(`SELECT DISTINCT a.sha FROM commits c JOIN commit_shas a ON a.commit_id = c.id JOIN summary_commits s ON s.commit_id = c.id
+          WHERE c.project_id = ? AND c.day BETWEEN ? AND ?`, id, from, to).map((row) => row.sha),
         commits: [...Map.groupBy(rows, (row) => row.id).values()].map((list) => ({
           shas: [...new Set(list.map((row) => row.sha))], date: list[0].date, subject: list[0].subject, mine: mine.has(list[0].email),
         })),

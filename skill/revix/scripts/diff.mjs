@@ -52,8 +52,14 @@ async function compare(before, after, marks, tooMuch, maxAreas) {
   }
   if (changed / (w * h) > tooMuch) return { comparable: false, reason: `화면의 ${Math.round((changed / (w * h)) * 100)}%가 달라 같은 화면으로 보기 어려움` };
 
-  const seen = new Uint8Array(cells.length);
   const GAP = 3;
+  // 번호를 붙인 자리(와 바로 둘레)만 뺀다. 이어진 덩어리를 통째로 빼면 번호 옆에서 함께 달라진 곳까지 놓친다.
+  for (const m of marks) {
+    const [l, t] = [Math.floor(((m.x / 100) * w) / CELL) - GAP, Math.floor(((m.y / 100) * h) / CELL) - GAP];
+    const [right, bottom] = [Math.ceil((((m.x + m.w) / 100) * w) / CELL) + GAP, Math.ceil((((m.y + m.h) / 100) * h) / CELL) + GAP];
+    for (let row = Math.max(0, t); row < Math.min(rows, bottom); row++) cells.fill(0, row * cols + Math.max(0, l), row * cols + Math.max(0, Math.min(cols, right)));
+  }
+  const seen = new Uint8Array(cells.length);
   let areas = [];
   for (let start = 0; start < cells.length; start++) {
     if (cells[start] < 3 || seen[start]) continue;
@@ -76,8 +82,7 @@ async function compare(before, after, marks, tooMuch, maxAreas) {
     x: (box.l * CELL / w) * 100, y: (box.t * CELL / h) * 100,
     w: ((Math.min(w, box.r * CELL) - box.l * CELL) / w) * 100, h: ((Math.min(h, box.b * CELL) - box.t * CELL) / h) * 100,
   });
-  const overlaps = (p, m) => p.x < m.x + m.w && m.x < p.x + p.w && p.y < m.y + m.h && m.y < p.y + p.h;
-  areas = areas.map(percent).filter((p) => !marks.some((m) => overlaps(p, m))).sort((p, q) => p.y - q.y || p.x - q.x);
+  areas = areas.map(percent).sort((p, q) => p.y - q.y || p.x - q.x);
   if (!areas.length) return { comparable: true, areas: [] };
 
   const canvas = new OffscreenCanvas(w, h);

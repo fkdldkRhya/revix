@@ -10,7 +10,7 @@
 | 설치 메뉴 (`launcher`, `server/service.mjs`) | 서버 PC에 복사하고 켤 때 자동 실행되게 한다 | launchd, systemd, 작업 스케줄러 |
 | AI (`server/ai.mjs`, 선택) | 보고서 요약, 질문 검색, 명세서 비교 요약 | Anthropic API. 켰을 때만 |
 
-의존 방향은 `서버 → skill/revix/scripts/schema.mjs` 한쪽이다. 스킬은 서버 코드를 부르지 않는다. 배포될 때 `skill/revix` 폴더만 개발자 PC로 가기 때문이다.
+의존 방향은 `서버 → skill/revix/scripts`(`schema.mjs`, `browser.mjs`) 한쪽이다. 스킬은 서버 코드를 부르지 않는다. 배포될 때 `skill/revix` 폴더만 개발자 PC로 가기 때문이다.
 
 서버 안에서는 `app.mjs`(요청 받기) → `store.mjs`(프로젝트, 명세서, 이력), `stats.mjs`(커밋, 요약, 통계), `manage.mjs`(불일치, 댓글, 보고서) → `db.mjs` 순서로 부른다.
 

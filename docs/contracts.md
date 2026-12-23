@@ -33,7 +33,7 @@
 | `GET /api/projects/:id/feature-files?remote=` | | `{filled, basis: [{code, files}], history: [{code, path, count}]}` |
 | `PUT /api/projects/:id/feature-files` | `{remote, links: [{code, was, files}]}` | `{ok}`. `was`가 서버와 다르면 409 |
 | `POST /api/projects/:id/commits` | `{remote, email, commits: [{sha, email, author, date, subject}]}` 1,000개까지 | `{added, linked}`. 다시 보내도 늘지 않는다 |
-| `GET /api/projects/:id/unsummarized?remote=&from=&to=` | | `{backlogDone, commits: [{shas, date, subject, mine}]}` |
+| `GET /api/projects/:id/unsummarized?remote=&from=&to=` | | `{backlogDone, commits: [{shas, date, subject, mine}], summarized: [번호]}`. 두 곳 모두에 없는 번호는 서버가 모르는 커밋이다 |
 | `POST /api/projects/:id/summaries` | `{remote, daily, backlog: "done" \| "skipped" \| null}` | `{added}` |
 
 `submissions`의 `daily`, `spec.upsert[].files`, `repo.commits[].email`은 0.7.0에 생겼고 없어도 받는다.

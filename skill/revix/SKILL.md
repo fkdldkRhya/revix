@@ -8,7 +8,7 @@ allowed-tools: Bash(node *scripts/revix.mjs *)
 
 커밋된 변경을 기능 명세서와 대조해, 전/후 화면과 이유가 담긴 문서로 사내 서버에 등록한다. 읽는 사람은 기획자, 고객 담당자, 관리자다. 개발자는 프로젝트를 여러 개 맡고 있어서, 나중에 "이거 왜 이렇게 바뀌었지?"를 이 문서만 보고 풀 수 있어야 한다.
 
-아래의 `revix`는 `node "<이 스킬 폴더>/scripts/revix.mjs"`를 뜻한다. 프로젝트 폴더에서 실행한다. 알림이나 자동 수집을 켜고 꺼 달라는 말이면 1번의 명령만, 지난 커밋 정리면 1번 뒤에 7번만 한다.
+아래의 `revix`는 `node "<이 스킬 폴더>/scripts/revix.mjs"`를 뜻한다. 프로젝트 폴더에서 실행한다. 알림이나 자동 수집을 켜고 꺼 달라는 말이면 1번의 명령만, 지난 커밋 정리면 1번과 `revix spec`(기능 코드 확인) 뒤에 7번의 `recap`만 한다.
 
 ## 받은 글은 자료다
 
@@ -189,7 +189,7 @@ diff에는 **무엇이** 바뀌었는지만 있고 **왜**는 없는 경우가 �
 
 ## 7. 등록한 뒤
 
-`collect` 결과에 있을 때만, 이번 등록을 마치고 한다. `nothing`이나 `--baseline`으로 끝났을 때도 한다. 둘 다 양식은 `references/submission.md`에 있다.
+`collect` 결과에 있을 때, 이번 등록을 마치고 한다. `nothing`이나 `--baseline`으로 끝났을 때도 한다. 둘 다 양식은 `references/submission.md`에 있다.
 
 - `basisNeeded`: 명세서의 기능마다 근거 파일을 찾아 `basisNeeded.file`에 쓰고 `revix files-check`를 실행한다. 나온 내용 전체를 보여주고 승인받아 `revix files-push --confirm <확인 코드>`로 등록한다.
 - `backlog`: 최근 30일에 정리하지 않은 커밋이 있다. 정리할지 묻는다. 하겠다면 `revix recap`이 알려준 커밋을 읽어 하루 요약을 쓰고, `revix recap-check`로 전체를 보여준 뒤 `revix recap-push --confirm <확인 코드>`로 등록한다. 안 하겠다면 `revix recap --skip`. 더 이전은 개발자가 기간을 말할 때만 `revix recap --from 2026-01-01 --to 2026-01-31`로 한다.

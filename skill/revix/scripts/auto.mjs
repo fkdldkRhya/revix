@@ -212,8 +212,8 @@ export async function sendInBackground() {
     const repo = repoInfo();
     const project = server && await myProject(server, repo);
     if (!project) return;
-    const { sent } = await syncCommits({ url: server.url, projectId: project.id, remote: repo.remote, post: (path, body) => server.call(path, body) });
-    await patchState({ last: { at: Date.now(), message: sent ? `커밋 ${sent}개를 보냈습니다` : '새로 보낼 커밋이 없습니다' } });
+    const { added } = await syncCommits({ url: server.url, projectId: project.id, remote: repo.remote, post: (path, body) => server.call(path, body) });
+    await patchState({ last: { at: Date.now(), message: added ? `새 커밋 ${added}개를 보냈습니다` : '새로 보낼 커밋이 없습니다' } });
   } catch (error) {
     await patchState({ last: { at: Date.now(), message: `보내지 못했습니다: ${oneLine(error.message).slice(0, 200)}` } });
   }
