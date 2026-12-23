@@ -10,7 +10,7 @@ const sha = (text) => createHash('sha1').update(String(text)).digest('hex');
 const pad = (n) => String(n).padStart(2, '0');
 const day = (ago) => { const d = new Date(Date.now() - ago * 86400000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const commit = (key, email, ago, extra = {}) => ({ sha: sha(key), email, author: email.split('@')[0], date: `${day(ago)}T23:30:00+09:00`, subject: `작업 ${key}`, ...extra });
-const send = (who, commits, project = id, email = `${who.name === '김개발' ? 'kim' : 'lee'}@x.kr`) => s.call(who, 'POST', `/api/projects/${project}/commits`, { remote: R, email, commits });
+const send = (who, commits, project = id, email = `${who.name === '김개발' ? 'kim' : 'lee'}@example.com`) => s.call(who, 'POST', `/api/projects/${project}/commits`, { remote: R, email, commits });
 const stats = async (who, query = '', project = id) => (await s.call(who, 'GET', `/api/stats/projects/${project}${query}`));
 const daily = (key, ago, feature = 'F-001', extra = {}) => ({ date: day(ago), feature, text: '저장 버튼을 위로 옮겼습니다.', commits: [sha(key).slice(0, 8)], ...extra });
 const summarize = (who, list, backlog = null) => s.call(who, 'POST', `/api/projects/${id}/summaries`, { remote: R, daily: list, backlog });
@@ -30,13 +30,13 @@ before(async () => {
 after(() => s.stop());
 
 test('다시 보내도 늘지 않고, 번호만 바뀐 커밋은 한 번만 세며, 어느 번호로도 찾는다', async () => {
-  const list = [commit('a', 'Kim@x.kr', 1), commit('b', 'lee@x.kr', 1)];
+  const list = [commit('a', 'Kim@example.com', 1), commit('b', 'lee@example.com', 1)];
   assert.deepEqual((await send(kim, list)).body, { added: 2, linked: true });
   assert.deepEqual((await send(kim, list)).body, { added: 0, linked: true });
   assert.deepEqual((await send(kim, [{ ...list[0], sha: sha('a-rebased') }])).body, { added: 0, linked: true });
   const long = '가'.repeat(400);
-  assert.equal((await send(kim, [commit('long', 'kim@x.kr', 2, { subject: long })])).body.added, 1);
-  assert.equal((await send(kim, [commit('long2', 'kim@x.kr', 2, { subject: long.slice(0, 300) })])).body.added, 0);
+  assert.equal((await send(kim, [commit('long', 'kim@example.com', 2, { subject: long })])).body.added, 1);
+  assert.equal((await send(kim, [commit('long2', 'kim@example.com', 2, { subject: long.slice(0, 300) })])).body.added, 0);
   const { commits, backlogDone } = await pending(kim);
   assert.equal(backlogDone, false);
   assert.deepEqual(commits.find((c) => c.subject === '작업 a').shas.sort(), [sha('a'), sha('a-rebased')].sort());
@@ -44,16 +44,16 @@ test('다시 보내도 늘지 않고, 번호만 바뀐 커밋은 한 번만 세�
 });
 
 test('형식이 다르거나 너무 많거나 담당자가 아니면 받지 않는다', async () => {
-  assert.equal((await send(kim, Array(1001).fill(commit('a', 'kim@x.kr', 1)))).status, 400);
-  assert.equal((await send(kim, [{ ...commit('q', 'kim@x.kr', 1), date: '어제' }])).status, 422);
-  assert.equal((await send(kim, [{ ...commit('q', 'kim@x.kr', 1), date: '2026-02-30T10:00:00Z' }])).status, 422);
-  assert.equal((await send(lee, [commit('a', 'kim@x.kr', 1)], other)).status, 403);
+  assert.equal((await send(kim, Array(1001).fill(commit('a', 'kim@example.com', 1)))).status, 400);
+  assert.equal((await send(kim, [{ ...commit('q', 'kim@example.com', 1), date: '어제' }])).status, 422);
+  assert.equal((await send(kim, [{ ...commit('q', 'kim@example.com', 1), date: '2026-02-30T10:00:00Z' }])).status, 422);
+  assert.equal((await send(lee, [commit('a', 'kim@example.com', 1)], other)).status, 403);
   assert.equal((await stats(kim, '?from=2026-02-30&to=2026-03-01')).status, 400);
   assert.equal((await stats(kim, '?from=2020-01-01&to=2026-03-01')).status, 400);
 });
 
 test('날짜는 적힌 시간대로 세고, 기록이 있는 날만 준다', async () => {
-  await send(kim, [commit('zone', 'kim@x.kr', 0, { date: `${day(5)}T23:59:00-05:00` })]);
+  await send(kim, [commit('zone', 'kim@example.com', 0, { date: `${day(5)}T23:59:00-05:00` })]);
   const { body } = await stats(kim);
   assert.equal(body.days[day(5)], 1);
   assert.equal(body.total, 4);
@@ -87,14 +87,14 @@ test('지난 커밋 정리를 거절하면 본인만, 마치면 모두에게 묻
 });
 
 test('먼저 연결된 메일은 옮기지 않고, 관리자가 해제하면 자동으로 다시 연결하지 않는다', async () => {
-  assert.equal((await send(lee, [], id, 'kim@x.kr')).body.linked, false);
-  assert.equal((await s.call(lee, 'PUT', '/api/authors', { email: 'kim@x.kr', userId: lee.id })).status, 403);
-  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'kim@x.kr', userId: null })).status, 200);
+  assert.equal((await send(lee, [], id, 'kim@example.com')).body.linked, false);
+  assert.equal((await s.call(lee, 'PUT', '/api/authors', { email: 'kim@example.com', userId: lee.id })).status, 403);
+  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'kim@example.com', userId: null })).status, 200);
   assert.equal((await send(kim, [])).body.linked, false);
   assert.equal((await s.call(kim, 'GET', '/api/stats')).body.mine.total, 0);
-  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'KIM@x.kr', userId: kim.id })).status, 200);
+  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'KIM@example.com', userId: kim.id })).status, 200);
   assert.equal((await send(kim, [])).body.linked, true);
-  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'none@x.kr', userId: kim.id })).status, 404);
+  assert.equal((await s.call(admin, 'PUT', '/api/authors', { email: 'none@example.com', userId: kim.id })).status, 404);
   const { activity = [], ...rest } = (await s.call(admin, 'GET', '/api/activity')).body;
   assert.match(JSON.stringify([activity, rest]), /커밋 메일 연결 해제/);
 });
@@ -112,23 +112,23 @@ test('사람별 통계는 본인과 관리자만 보고, 직원 응답에는 남
   }
   assert.equal((await stats(admin)).body.entries.find((e) => e.author === 'lee')?.commitCount, 1);
   const { people } = (await s.call(admin, 'GET', '/api/stats')).body;
-  assert.deepEqual(people.map((p) => [p.userId, p.name, p.emails, p.total]), [[kim.id, '김개발', ['kim@x.kr'], 3], [null, 'lee', ['lee@x.kr'], 1]]);
+  assert.deepEqual(people.map((p) => [p.userId, p.name, p.emails, p.total]), [[kim.id, '김개발', ['kim@example.com'], 3], [null, 'lee', ['lee@example.com'], 1]]);
   assert.equal((await s.call(kim, 'GET', '/api/stats')).body.people, undefined);
 });
 
 test('여러 프로젝트에 있는 같은 커밋은 사람별 합계에서 한 번만 세고, 보관한 프로젝트는 뺀다', async () => {
-  await send(kim, [commit('a', 'kim@x.kr', 1), commit('only', 'kim@x.kr', 3)], other);
-  await send(kim, [commit('gone', 'kim@x.kr', 3)], hidden);
+  await send(kim, [commit('a', 'kim@example.com', 1), commit('only', 'kim@example.com', 3)], other);
+  await send(kim, [commit('gone', 'kim@example.com', 3)], hidden);
   await s.call(admin, 'PATCH', `/api/projects/${hidden}`, { archived: true });
   const { body } = await s.call(kim, 'GET', '/api/stats');
   assert.equal(body.mine.total, 4);
-  assert.deepEqual(body.mine.emails, ['kim@x.kr']);
+  assert.deepEqual(body.mine.emails, ['kim@example.com']);
   assert.deepEqual(body.projects.map((p) => [p.id, p.total]), [[id, 4], [other, 2]]);
   assert.equal((await s.call(admin, 'GET', '/api/stats')).body.people.find((p) => p.userId === kim.id).total, 4);
 });
 
 test('이력을 등록하면 요약도 저장되고, 등록을 지우면 요약만 사라진다', async () => {
-  const doc = (to, extra) => ({ version: 'v', changes: [change('F-001', ['a.js'])], repo: { remote: R, to: sha(to), files: ['a.js'], commits: [commit(to, 'kim@x.kr', 400)] }, ...extra });
+  const doc = (to, extra) => ({ version: 'v', changes: [change('F-001', ['a.js'])], repo: { remote: R, to: sha(to), files: ['a.js'], commits: [commit(to, 'kim@example.com', 400)] }, ...extra });
   const old = await s.call(kim, 'POST', `/api/projects/${id}/submissions`, { ...doc('이전 스킬'), repo: { remote: R, to: 'aaa', files: ['a.js'], commits: [{ sha: 'aaa', subject: 's', author: 'k', date: '2026-01-01T00:00:00Z' }] } });
   assert.equal(old.status, 200);
   const bad = await s.call(kim, 'POST', `/api/projects/${id}/submissions`, doc('old', { daily: [daily('모름', 400)] }));
@@ -157,7 +157,7 @@ test('요약은 올린 사람과 관리자만 고치고 지운다', async () => 
 });
 
 test('커밋이 1만 개여도 1초 안에 답한다', async () => {
-  for (let i = 0; i < 10; i++) await send(kim, Array.from({ length: 1000 }, (_, n) => commit(`many-${i}-${n}`, n % 2 ? 'kim@x.kr' : 'lee@x.kr', (i * 1000 + n) % 360)));
+  for (let i = 0; i < 10; i++) await send(kim, Array.from({ length: 1000 }, (_, n) => commit(`many-${i}-${n}`, n % 2 ? 'kim@example.com' : 'lee@example.com', (i * 1000 + n) % 360)));
   for (const path of ['/api/stats', `/api/stats/projects/${id}?from=${day(365)}&to=${day(0)}`]) {
     const start = performance.now();
     assert.equal((await s.call(admin, 'GET', path)).status, 200);
