@@ -82,6 +82,7 @@ export function renderTree() {
       h('p', { class: 'muted small' }, memberNames(project) ? `담당자: ${memberNames(project)}` : '담당자 없음'),
       h('a', { class: 'button spec-link', href: `#/p/${projectId}/spec`, 'aria-current': kind === 'spec' && 'page' }, icon('doc'), '기능 명세서',
         h('span', { class: 'muted small' }, state.history.specRev ? `${state.history.specRev}판` : '없음')),
+      h('a', { class: 'button spec-link', href: `#/stats/${projectId}` }, icon('grid'), '작업 통계'),
       h('div', { class: 'split' }, segment([['feature', '기능별'], ['version', '버전별']], prefs.mode, (v) => { setPref('mode', v); renderTree(); }),
         keys.length > 0 && iconButton(allClosed ? 'unfold' : 'fold', allClosed ? '모두 펼치기' : '모두 접기', () => { setClosed(keys, !allClosed); renderTree(); })),
       h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '이력 검색', 'aria-label': '이력 검색', value: state.treeFilter,

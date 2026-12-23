@@ -6,6 +6,7 @@ import { splitter } from './panes.js';
 import { changeList, meta, page, screenshot, sheet } from './parts.js';
 import { reportPage, reportsPage } from './reports.js';
 import { openSideButton } from './side.js';
+import { statsPage } from './stats.js';
 import { kindTag } from './tree.js';
 import { defaultOf, go, hooks, KINDS, memberNames, prefs, projectOf, route, setPref, SOURCES, state, STATUS } from './state.js';
 
@@ -199,7 +200,7 @@ function homeDoc() {
     changeList(shown, (c) => [c.project, c.feature, c.author]));
 }
 
-const PAGES = { status: statusPage, mismatch: mismatchPage, search: searchPage, activity: activityPage, backup: backupPage, ai: aiPage, reports: (id) => (id ? reportPage(id) : reportsPage()) };
+const PAGES = { status: statusPage, stats: statsPage, mismatch: mismatchPage, search: searchPage, activity: activityPage, backup: backupPage, ai: aiPage, reports: (id) => (id ? reportPage(id) : reportsPage()) };
 let ticket = 0;
 export async function renderDoc() {
   const { projectId, page: name, kind, value } = route();
@@ -226,7 +227,7 @@ export async function renderDoc() {
   }
   // 빠르게 여러 개를 누르면 먼저 보낸 요청이 늦게 올 수 있다. 마지막 선택만 그린다.
   if (mine !== ticket) return;
-  const [href, label] = kind === 'diff' ? [`#/p/${projectId}/spec`, '기능 명세서'] : kind ? [`#/p/${projectId}`, '이력 목록'] : ['#/', '프로젝트 목록'];
-  el.replaceChildren(projectId || name ? h('a', { class: kind ? 'back text' : 'back text narrow-only', href }, icon('prev'), label) : '', content);
+  const [href, label] = name === 'stats' && value ? ['#/stats', '작업 통계'] : kind === 'diff' ? [`#/p/${projectId}/spec`, '기능 명세서'] : kind ? [`#/p/${projectId}`, '이력 목록'] : ['#/', '프로젝트 목록'];
+  el.replaceChildren(projectId || name ? h('a', { class: kind || href === '#/stats' ? 'back text' : 'back text narrow-only', href }, icon('prev'), label) : '', content);
   el.scrollTop = 0;
 }

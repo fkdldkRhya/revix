@@ -6,10 +6,10 @@ import { go, hooks, memberNames, prefs, REVIEWS, setPref, state } from './state.
 
 const STALE_DAYS = 30;
 const daysAgo = (iso) => Math.floor((Date.now() - new Date(iso)) / 86400000);
-const mineOnly = (list, idOf) => { const mine = new Set(state.projects.filter((p) => p.memberIds.includes(state.user.id)).map((p) => p.id)); return prefs.mine ? list.filter((x) => mine.has(idOf(x))) : list; };
-const mineSwitch = (redraw) => segment([[false, '전체'], [true, '내 담당']], prefs.mine, (v) => { setPref('mine', v); redraw(); });
+export const mineOnly = (list, idOf) => { const mine = new Set(state.projects.filter((p) => p.memberIds.includes(state.user.id)).map((p) => p.id)); return prefs.mine ? list.filter((x) => mine.has(idOf(x))) : list; };
+export const mineSwitch = (redraw) => segment([[false, '전체'], [true, '내 담당']], prefs.mine, (v) => { setPref('mine', v); redraw(); });
 // 선택을 바꾸면 화면 전체를 새로 받지 않고 이 조각만 다시 그린다.
-function live(draw) {
+export function live(draw) {
   const box = h('div', { class: 'live' });
   const redraw = () => box.replaceChildren(...[draw(redraw)].flat());
   redraw();

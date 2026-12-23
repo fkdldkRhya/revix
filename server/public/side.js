@@ -83,7 +83,7 @@ export function renderSide() {
     h('div', { class: 'side-tools' },
       h('div', { class: 'side-nav' }, [
         ['', 'home', '최근 이력'], ['status', 'board', '프로젝트 현황'], ['mismatch', 'diff', '명세 불일치', state.projects.reduce((n, p) => n + (p.archived ? 0 : p.openMismatches), 0)],
-        ['reports', 'report', '보고서'], ['search', 'search', '전체 검색'],
+        ['stats', 'grid', '작업 통계'], ['reports', 'report', '보고서'], ['search', 'search', '전체 검색'],
       ].map(([to, name, label, count]) => h('a', { href: `#/${to}`, class: `row${to ? '' : ' home'}`, 'aria-current': !projectId && (page ?? '') === to && 'page' }, icon(name), h('span', { class: 'label' }, label), count > 0 && h('span', { class: 'count' }, String(count))))),
       h('label', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: '프로젝트 검색', 'aria-label': '프로젝트 검색', value: state.projectFilter,
         oninput: (e) => { state.projectFilter = e.target.value; renderList(); } })),

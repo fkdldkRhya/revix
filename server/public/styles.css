@@ -373,6 +373,43 @@ ins { background: var(--color-success-soft); color: var(--color-success); text-d
 .report-items { display: grid; gap: var(--space-sm); }
 .report-items li { display: flex; gap: var(--space-sm); max-width: 72ch; }
 
+/* ---------- 작업 통계 ---------- */
+/* 하루의 커밋 수는 먹색의 짙고 옅음으로만 나타낸다. 주홍은 확인할 것에만 쓴다. */
+.grass-box { overflow-x: auto; max-width: 100%; padding: var(--space-3xs); scrollbar-width: thin; }
+.grass { display: block; }
+.grass text { font-size: 11px; fill: var(--color-muted); }
+.g0 { fill: var(--color-paper-2); } .g1 { fill: oklch(76% 0.012 262); } .g2 { fill: oklch(58% 0.014 262); } .g3 { fill: oklch(39% 0.014 262); } .g4 { fill: var(--color-ink); }
+.grass [data-i] { cursor: pointer; }
+.grass [data-i]:hover { stroke: var(--color-ink); stroke-width: 1.5; }
+.grass [data-i]:focus-visible { outline: 2px solid var(--color-mark); outline-offset: 1px; }
+.picked { fill: none; stroke: var(--color-ink); stroke-width: 1; }
+.grass-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-xs); color: var(--color-muted); }
+.grass-legend span { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+.stat-list { border-top: var(--rule-bar) solid var(--color-ink); }
+.stat-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); padding: var(--space-md) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.stat-row h4 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+.stat-row > .split { flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); }
+.mails { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); }
+.mail { display: inline-flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.mail button { min-height: 28px; font-size: var(--text-xs); }
+.figures { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-xl); }
+.figures dt { font-size: var(--text-xs); color: var(--color-muted); }
+.figures dd { font-size: var(--text-xl); font-weight: 800; }
+.period { flex-wrap: wrap; padding-top: var(--space-md); border-top: var(--rule-bar) solid var(--color-ink); }
+.sheet .recap-group { gap: 0; }
+.recap-group h3 { display: grid; padding-bottom: var(--space-xs); font-size: var(--text-md); font-weight: 800; border-bottom: var(--rule-hair) solid var(--color-ink); }
+.recap-group h3 a { width: fit-content; }
+.recap-group h3 small { font-weight: 500; }
+.recap-group li, .loose li { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0 var(--space-md); padding: var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.recap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-sm); align-items: start; }
+.recap + .recap { margin-top: var(--space-sm); }
+.recap p { font-size: var(--text-md); white-space: pre-wrap; max-width: 65ch; }
+.recap .meta { grid-row: 2; }
+.recap .actions { grid-column: 2; grid-row: 1; flex-wrap: nowrap; gap: 0; }
+.loose summary { font-size: var(--text-sm); font-weight: 600; }
+.loose li { padding: var(--space-2xs) 0; }
+.loose small { margin-left: var(--space-xs); }
+
 /* AI가 쓴 글: 문장마다 바로 아래에 근거를 둔다. */
 .ai-answer { display: grid; gap: var(--space-sm); padding: var(--space-md); border: var(--rule-bar) solid var(--color-ink); }
 .ai-answer ol { display: grid; gap: var(--space-sm); max-width: 72ch; }
@@ -430,6 +467,7 @@ fieldset select { margin-bottom: var(--space-sm); }
   .change-row { grid-template-columns: 40px 28px minmax(0, 1fr); padding-block: var(--space-sm); }
   .change-row .tail { grid-column: 3; justify-self: start; }
   .change-row .tail:empty { display: none; }
+  .recap-group li, .loose li { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 620px) {
   h2 { font-size: var(--text-xl); }

@@ -16,7 +16,7 @@ import { installPs1, installSh, readSkill } from './install.mjs';
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
-  ...Object.fromEntries(['ai', 'app', 'auth', 'dialogs', 'doc', 'dom', 'manage', 'panes', 'parts', 'reports', 'side', 'state', 'tree']
+  ...Object.fromEntries(['ai', 'app', 'auth', 'dialogs', 'doc', 'dom', 'manage', 'panes', 'parts', 'reports', 'side', 'state', 'stats', 'tree']
     .map((name) => [`/${name}.js`, [`${name}.js`, 'text/javascript; charset=utf-8']])),
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   ...Object.fromEntries(['close', 'chevron', 'down', 'calendar', 'check', 'compare'].map((n) => [`/icons/${n}.svg`, [`icons/${n}.svg`, 'image/svg+xml']])),
