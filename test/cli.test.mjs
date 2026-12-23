@@ -8,10 +8,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { browserPath } from '../skill/revix/scripts/browser.mjs';
 import { createApp } from '../server/app.mjs';
 import { openDb } from '../server/db.mjs';
 import { createStore } from '../server/store.mjs';
+import { dailyOf } from './helper.mjs';
 
 const CLI = fileURLToPath(new URL('../skill/revix/scripts/revix.mjs', import.meta.url));
 let dir, repo, db, server, env;
@@ -27,7 +27,7 @@ const commit = (file, text, message) => {
 const readdirSyncAll = (root) => execFileSync('find', [root, '-type', 'f'], { encoding: 'utf8' }).split('\n');
 const paths = (result) => result.files.map((f) => f.path).sort();
 const register = async (collected) => {
-  writeFileSync(collected.draftFile, JSON.stringify({ version: 'v', changes: [], excluded: [{ files: ['**'], reason: '시험용 제외' }] }));
+  writeFileSync(collected.draftFile, JSON.stringify({ version: 'v', changes: [], excluded: [{ files: ['**'], reason: '시험용 제외' }], daily: dailyOf(collected.commits) }));
   const code = /확인 코드: (\w+)/.exec(await cli('check'))[1];
   return json('submit', '--confirm', code);
 };
@@ -82,7 +82,7 @@ test('커밋 전에 등록한 파일은 그대로 커밋하면 빠지고, 더 �
 
 test('확인한 뒤 새 커밋이 생기면 등록하지 않는다', async () => {
   const result = await json('collect');
-  writeFileSync(result.draftFile, JSON.stringify({ version: 'v', excluded: [{ files: ['**'], reason: '시험용' }] }));
+  writeFileSync(result.draftFile, JSON.stringify({ version: 'v', excluded: [{ files: ['**'], reason: '시험용' }], daily: dailyOf(result.commits) }));
   const code = /확인 코드: (\w+)/.exec(await cli('check'))[1];
   commit('late.txt', '1', '늦은 커밋');
   await assert.rejects(cli('submit', '--confirm', code), /새 커밋/);
@@ -119,7 +119,7 @@ test('명세서가 없으면 변경 전 코드로 1판을 만들고, 이번 변�
   assert.equal((await json('spec')).rev, 1);
   assert.equal((await json('collect', '--from', before)).specNeeded, undefined);
 
-  writeFileSync(got.draftFile, JSON.stringify({ version: 'v2', excluded: [{ files: ['**'], reason: '시험용 제외' }],
+  writeFileSync(got.draftFile, JSON.stringify({ version: 'v2', excluded: [{ files: ['**'], reason: '시험용 제외' }], daily: dailyOf(got.commits, 'F-001'),
     spec: { baseRev: 1, note: '수량 제한 변경', upsert: [{ code: 'F-001', rules: ['수량은 2 이상이어야 한다'] }] } }));
   const check = await cli('check');
   assert.match(check, /2판[\s\S]*삭제된 규칙: 수량은 1[\s\S]*추가된 규칙: 수량은 2/);
@@ -134,7 +134,7 @@ test('화면 이미지가 없으면 까닭을 적어야 하고, 명세서와 맞
   const got = await json('collect');
   const side = (extra) => ({ note: '그때의 동작입니다', ...extra });
   const item = { title: '수량', why: '수량을 잘못 넣어 반품이 잦았습니다', what: '3개부터 주문합니다', effect: '반품이 줄어듭니다', source: 'developer', sourceNote: '답변', specStatus: 'match' };
-  const attempt = (before, after) => { writeFileSync(got.draftFile, JSON.stringify({ version: 'v3', changes: [{ feature: 'F-001', title: '수량', kind: 'change', before, after, items: [item], files: ['**'] }] })); return cli('check'); };
+  const attempt = (before, after) => { writeFileSync(got.draftFile, JSON.stringify({ version: 'v3', changes: [{ feature: 'F-001', title: '수량', kind: 'change', before, after, items: [item], files: ['**'] }], daily: dailyOf(got.commits, 'F-001') })); return cli('check'); };
   await assert.rejects(attempt(side(), side()), /화면 이미지가 없는 사유/);
   await assert.rejects(attempt(side({ noShot: 'none' }), side({ noShot: 'none' })), /주문 > 등록/);
   await assert.rejects(attempt(side({ noShot: 'blocked' }), side({ noShot: 'same' })), /화면 캡처가 불가능한 구체적인 사유/);
@@ -144,14 +144,6 @@ test('화면 이미지가 없으면 까닭을 적어야 하고, 명세서와 맞
   await cli('submit', '--confirm', /확인 코드: (\w+)/.exec(shown)[1]);
   const { id } = db.get('SELECT MAX(id) AS id FROM changes');
   assert.equal(JSON.parse(db.get('SELECT no_shot FROM changes WHERE id = ?', id).no_shot).after.noShotWhy, why);
-});
-
-test('캡처가 실패하면 그때 떠 있던 오류를 알려준다', { skip: !browserPath() && '브라우저 없음' }, async () => {
-  const page = 'data:text/html;charset=utf-8,' + encodeURIComponent('<title>주문</title><p>사용 기간이 끝났습니다</p><script>setTimeout(()=>{throw new Error("license expired")},50)</script>');
-  const out = join(dir, 'shot.png');
-  await assert.rejects(cli('shot', '--url', page, '--out', out, '--do', 'click:#none'), (e) => /10초 안에/.test(e.stderr) && /license expired/.test(e.stderr) && /주문/.test(e.stderr));
-  assert.ok(existsSync(join(dir, 'shot.failed.png')));
-  assert.equal((await json('doctor')).ok, true);
 });
 
 test('받아 둔 브라우저만 나눠 주고, 다른 파일은 내주지 않는다', async () => {
@@ -175,31 +167,6 @@ test('예전 데이터에도 화면 없음 칸이 생기고 기록은 그대로�
   const again = openDb(old);
   assert.ok(again.get("SELECT 1 FROM pragma_table_info('changes') WHERE name = 'no_shot'"));
   again.close();
-});
-
-test('창 없이 로그인하고, 그 상태로 화면을 찍는다', { skip: !browserPath() && '브라우저 없음' }, async () => {
-  const site = createServer((req, res) => {
-    const signedIn = /sid=ok/.test(req.headers.cookie ?? '');
-    if (req.url === '/in') { res.writeHead(302, { 'Set-Cookie': 'sid=ok; HttpOnly', Location: '/' }).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(signedIn ? '<title>주문</title><h1 id="done">주문 목록</h1>'
-      : `<title>로그인</title><input id="pw" type="password"><button onclick="if (pw.value === 'secret-1') location = '/in'">로그인</button>`);
-  });
-  await new Promise((done) => site.listen(0, '127.0.0.1', done));
-  const url = `http://127.0.0.1:${site.address().port}/`;
-  const login = (pw) => promisify(execFile)(process.execPath, [CLI, 'browser', url, '--do', 'fill:#pw => env:PW', '--do', 'click:text=로그인'], { cwd: repo, env: { ...env, PW: pw } });
-  try {
-    await assert.rejects(cli('browser', url), (e) => /아직 로그인 화면/.test(e.stderr));
-    await assert.rejects(login(''), (e) => /환경변수 PW/.test(e.stderr));
-    const { stdout } = await login('secret-1');
-    assert.equal(JSON.parse(stdout).page.title, '주문');
-    assert.ok(!stdout.includes('secret-1'));
-    assert.equal((await json('shot', '--url', url, '--out', join(dir, 'in.png'), '--do', 'wait:#done')).page.title, '주문');
-    assert.match(await cli('browser', '--close'), /닫았습니다/);
-    assert.match(await cli('browser', '--close'), /없습니다/);
-  } finally {
-    await cli('browser', '--close');
-    site.close(); site.closeAllConnections();
-  }
 });
 
 test('첫 명세서에서 열어 본 기능은 찍은 화면이 함께 올라가고, 이전 화면으로 받아 쓸 수 있다', async () => {

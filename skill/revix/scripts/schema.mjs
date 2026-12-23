@@ -15,6 +15,8 @@ const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 5
 // 커밋을 같은 것으로 볼지 비교할 때 쓰는 값. 스킬과 서버가 같은 방법으로 다듬어야 두 번 세지 않는다.
 export const cutSubject = (text) => String(text ?? '').trim().slice(0, 300).trim();
 export const plainEmail = (text) => String(text ?? '').trim().toLowerCase().slice(0, 200);
+// 커밋 시각의 날짜는 적힌 시간대의 것을 쓴다. 읽을 수 없는 시각이면 빈 글자를 돌려준다.
+export const commitDay = (date) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(date) && isDay(date.slice(0, 10)) && !Number.isNaN(Date.parse(date)) ? date.slice(0, 10) : '');
 export const isDay = (text) => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text)
   && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text;
 

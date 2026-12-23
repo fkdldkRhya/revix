@@ -1,12 +1,11 @@
 // 커밋 자료와 하루 요약, 작업 통계. 커밋 메일은 여기서만 다루고, 직원에게 보내는 응답에는 남의 이름과 메일을 넣지 않는다.
-import { cutSubject, isDay, matchDaily, normalizeRemote, plainEmail, validateDaily } from '../skill/revix/scripts/schema.mjs';
+import { commitDay, cutSubject, isDay, matchDaily, normalizeRemote, plainEmail, validateDaily } from '../skill/revix/scripts/schema.mjs';
 import { now } from './db.mjs';
 import { HttpError } from './error.mjs';
 
 const MAX_BATCH = 1000;
 const MAX_DAYS = 366;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
 
 const localDay = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -19,8 +18,8 @@ function year() {
 
 // 커밋 시각은 적힌 시간대의 날짜로 센다. 밤늦게 한 일이 서버 시간대 때문에 다른 날로 넘어가지 않게 한다.
 function readCommit(raw) {
-  if (!raw || !SHA.test(raw.sha) || typeof raw.email !== 'string' || !DATE.test(raw.date) || !isDay(raw.date.slice(0, 10)) || Number.isNaN(Date.parse(raw.date))) return null;
-  return { sha: raw.sha, email: plainEmail(raw.email), author: String(raw.author ?? '').trim().slice(0, 100), at: Math.floor(Date.parse(raw.date) / 1000), day: raw.date.slice(0, 10), subject: cutSubject(raw.subject) };
+  if (!raw || !SHA.test(raw.sha) || typeof raw.email !== 'string' || !commitDay(raw.date)) return null;
+  return { sha: raw.sha, email: plainEmail(raw.email), author: String(raw.author ?? '').trim().slice(0, 100), at: Math.floor(Date.parse(raw.date) / 1000), day: commitDay(raw.date), subject: cutSubject(raw.subject) };
 }
 
 export function createStats(db, { project, writableProject, log, mark }) {
