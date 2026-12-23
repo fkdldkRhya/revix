@@ -81,6 +81,28 @@ async function connect(port) {
   };
 }
 
+async function quit(browser) {
+  if (browser.child.exitCode === null) {
+    await Promise.race([new Promise((ok) => { browser.child.once('exit', ok); }), sleep(3000, undefined, { ref: false })]);
+    browser.child.kill();
+  }
+  await rm(browser.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+}
+
+// 빈 탭 하나를 열어 일을 시키고 닫는다. 로그인 상태를 이어 쓰는 브라우저와는 따로 돈다.
+export async function withPage(work) {
+  const browser = await launch({ headless: true });
+  let page;
+  try {
+    page = await connect(browser.port);
+    return await work(page);
+  } finally {
+    if (page) await page.send('Browser.close').catch(() => {});
+    page?.close();
+    await quit(browser);
+  }
+}
+
 async function opened() {
   try {
     const saved = JSON.parse(await readFile(OPENED, 'utf8'));
@@ -314,12 +336,6 @@ export async function takeShot({ url, out, marks = {}, boxes: given, steps = [],
     if (page && port) await page.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     if (browser && page) await page.send('Browser.close').catch(() => {});
     page?.close();
-    if (browser) {
-      if (browser.child.exitCode === null) {
-        await Promise.race([new Promise((ok) => { browser.child.once('exit', ok); }), sleep(3000, undefined, { ref: false })]);
-        browser.child.kill();
-      }
-      await rm(browser.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
-    }
+    if (browser) await quit(browser);
   }
 }
