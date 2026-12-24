@@ -313,6 +313,26 @@ details > :not(summary) { margin-top: var(--space-xs); }
 .spec-form ol { list-style: decimal; padding-left: var(--space-md); }
 .spec-shot { display: block; width: fit-content; max-width: 100%; margin-top: var(--space-2xs); outline: var(--rule-hair) solid var(--color-rule); cursor: zoom-in; }
 .spec-shot img { display: block; max-width: 100%; max-height: 420px; background: var(--color-surface); }
+.guide-spec { display: grid; gap: var(--space-lg); max-width: 76ch; }
+.spec-item > .guide-spec { padding-top: var(--space-xs); }
+.guide-spec .lead { font-size: var(--text-lg); font-weight: 600; line-height: 1.55; }
+.guide-spec > .muted + .lead { margin-top: calc(-1 * var(--space-sm)); }
+.guide-spec h5 { margin: 0 0 var(--space-xs); font-size: var(--text-md); }
+.guide-spec .rules { display: grid; gap: var(--space-xs); font-size: var(--text-md); }
+.guide-spec .rules small { display: block; }
+.guide-spec .spec-shot { margin-top: 0; }
+.example { display: grid; gap: var(--space-sm); padding: var(--space-md); border: var(--rule-bar) solid var(--color-ink); break-inside: avoid; }
+.example h5 { margin: 0; }
+.example-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: var(--space-md) var(--space-lg); }
+.example-values { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); }
+.example-values > * { display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-md); border: var(--rule-hair) solid var(--color-rule); }
+.example-values > button { border-color: var(--color-ink); }
+.example-values > button[aria-pressed=true], .example-values > button[aria-pressed=true]:hover { background: var(--color-ink); color: var(--color-surface); }
+.example-values > s { border-style: dashed; color: var(--color-muted); }
+.folds td, .folds th { white-space: normal; }
+.folds details { padding: var(--space-xs) 0; border-top: var(--rule-hair) solid var(--color-rule); }
+.folds details:last-child { border-bottom: var(--rule-hair) solid var(--color-rule); }
+.folds summary { width: auto; min-height: 32px; color: var(--color-ink); font-size: var(--text-md); font-weight: 700; }
 .rules { list-style: square; padding-left: var(--space-lg); }
 .rules ::marker { color: var(--color-muted); }
 .guide { display: grid; justify-items: start; gap: var(--space-sm); padding: var(--space-lg) 0; border-top: var(--rule-bar) solid var(--color-ink); }

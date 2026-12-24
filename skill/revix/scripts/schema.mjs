@@ -9,6 +9,8 @@ export const SOURCES = { developer: '개발자 답변', commit: '커밋 메시�
 // 화면 이미지가 없는 까닭. 그냥 비워 두면 빠뜨린 것인지 원래 없는 것인지 나중에 알 수 없다.
 export const NO_SHOT = { none: '화면 없는 기능', same: '화면 동일 (동작만 변경)', absent: '해당 시점에 화면 없음', blocked: '화면 캡처 불가' };
 export const NO_SCREEN = '화면 없음';
+// 규칙을 묶는 이름. 읽는 사람에게는 핵심(core)만 먼저 펼쳐 보여준다.
+export const RULE_KINDS = { core: '이렇게 동작한다', block: '저장이 막히거나 경고가 나올 때', use: '화면에서 할 수 있는 일', access: '권한과 변경 이력' };
 
 const LIMIT = { changes: 100, items: 30, files: 5000, commits: 1000, features: 500, rules: 50, daily: 2000 };
 
@@ -108,6 +110,57 @@ function sentence(c, path, text) {
   if (word) c.fail(path, `"${word}"처럼 모호한 표현은 사용할 수 없습니다. 화면에서 확인할 수 있는 구체적인 동작으로 작성하세요 ("${text}")`);
 }
 
+/* ---------- 명세서를 쉽게 읽게 하는 칸 ----------
+   규칙은 글자나 { text, kind, example }로 쓴다. 저장할 때는 글(rules)과 덧붙인 것(ruleNotes)으로 나눠, 규칙을 글자로만 다루는 이전 스킬도 그대로 읽고 쓴다. */
+const ruleText = (rule) => (typeof rule === 'string' ? rule : rule.text);
+
+// 글자로만 온 규칙은 같은 글의 규칙에 이미 있던 묶음과 예시를 이어받는다.
+export function splitRules(rules, was = []) {
+  const notes = rules.map((rule) => (typeof rule === 'string' ? was.find((n) => n.rule === rule) : { rule: rule.text, kind: rule.kind, example: rule.example }))
+    .filter((n) => n && (n.kind !== 'core' || n.example));
+  return { rules: rules.map(ruleText), ruleNotes: notes };
+}
+// 판 비교, 승인 화면, AI가 함께 쓰는 한 줄짜리 글. 묶음이나 예시만 바뀌어도 다른 줄이 된다.
+export const ruleLines = (f) => f.rules.map((rule) => {
+  const note = f.ruleNotes?.find((n) => n.rule === rule);
+  return `${note && note.kind !== 'core' ? `[${RULE_KINDS[note.kind]}] ` : ''}${rule}${note?.example ? ` (예: ${note.example})` : ''}`;
+});
+export const exampleText = (e) => (e ? `${e.input}에 따라 달라지는 ${e.output}${e.choices.length ? ` (전체: ${e.choices.join(', ')})` : ''} / ${e.cases.map((x) => `${x.value} → ${x.result.join(', ') || '없음'}. ${x.note}`).join(' / ')}` : '');
+export const namesText = (names) => (names ?? []).map((n) => `${n.plain} = ${n.label}`).join(', ');
+
+// 규칙, 예시, 화면 이름을 모두 글로 늘어놓은 것
+export const specTexts = (f) => [...ruleLines(f), f.example && `예시: ${exampleText(f.example)}`, f.names?.length && `화면에 적힌 이름: ${namesText(f.names)}`].filter(Boolean);
+
+function readRule(c, at, raw) {
+  if (typeof raw !== 'object' || !raw) return c.text(at, raw, { max: 500, required: true });
+  const rule = c.object(at, raw);
+  const example = c.text(`${at}.example`, rule.example, { max: 300 });
+  return { text: c.text(`${at}.text`, rule.text, { max: 500, required: true }), kind: rule.kind === undefined ? 'core' : c.oneOf(`${at}.kind`, rule.kind, RULE_KINDS), ...(example && { example }) };
+}
+
+// 앞의 값을 고르면 결과가 어떻게 달라지는지 눌러 보는 예시.
+function readExample(c, at, raw) {
+  if (raw === null) return null;
+  const source = c.object(at, raw);
+  const words = (path, value) => [...new Set(c.list(path, value, 12).map((v, i) => c.text(`${path}[${i}]`, v, { max: 60, required: true })))];
+  const example = {
+    input: c.text(`${at}.input`, source.input, { max: 60, required: true }),
+    output: c.text(`${at}.output`, source.output, { max: 60, required: true }),
+    choices: words(`${at}.choices`, source.choices),
+    cases: c.list(`${at}.cases`, source.cases, 6).map((rawCase, i) => {
+      const path = `${at}.cases[${i}]`;
+      const one = c.object(path, rawCase);
+      const note = c.text(`${path}.note`, one.note, { max: 300, required: true });
+      sentence(c, `${path}.note`, note);
+      return { value: c.text(`${path}.value`, one.value, { max: 60, required: true }), result: words(`${path}.result`, one.result), note };
+    }),
+  };
+  if (example.cases.length < 2) c.fail(`${at}.cases`, '서로 견줄 수 있게 경우를 2개 이상 입력하세요');
+  if (new Set(example.cases.map((x) => x.value)).size !== example.cases.length) c.fail(`${at}.cases`, '중복된 값이 있습니다');
+  if (example.choices.length) example.cases.forEach((x, i) => { for (const v of x.result) if (!example.choices.includes(v)) c.fail(`${at}.cases[${i}].result`, `choices에 없는 값입니다 (${v})`); });
+  return example;
+}
+
 const readFiles = (c, path, value) => [...new Set(c.list(path, value, LIMIT.files).map((f, i) => c.text(`${path}[${i}]`, f, { max: 1000, required: true })))];
 
 function readSpecPatch(c, path, value) {
@@ -132,16 +185,25 @@ function readSpecPatch(c, path, value) {
     }
     if (isNew || f.rules !== undefined) {
       out.rules = c.list(`${at}.rules`, f.rules, LIMIT.rules)
-        .map((rule, r) => c.text(`${at}.rules[${r}]`, rule, { max: 500, required: true }));
+        .map((rule, r) => readRule(c, `${at}.rules[${r}]`, rule));
       if (!out.rules.length) c.fail(`${at}.rules`, '규칙을 1개 이상 입력하세요. 필수 입력, 입력 제한, 저장 후 동작처럼 확인할 수 있는 기준을 작성하세요');
-      out.rules.forEach((rule, r) => sentence(c, `${at}.rules[${r}]`, rule));
-      if (new Set(out.rules).size !== out.rules.length) c.fail(`${at}.rules`, '중복된 규칙이 있습니다');
+      out.rules.forEach((rule, r) => sentence(c, `${at}.rules[${r}]`, ruleText(rule)));
+      if (new Set(out.rules.map(ruleText)).size !== out.rules.length) c.fail(`${at}.rules`, '중복된 규칙이 있습니다');
+    }
+    // 예시와 화면 이름은 선택이다. 보내지 않으면 그대로 두고, null이나 빈 목록이면 지운다.
+    if (f.example !== undefined) out.example = readExample(c, `${at}.example`, f.example);
+    if (f.names !== undefined && f.names !== null) {
+      out.names = c.list(`${at}.names`, f.names, 20).map((rawName, n) => {
+        const name = c.object(`${at}.names[${n}]`, rawName);
+        return { plain: c.text(`${at}.names[${n}].plain`, name.plain, { max: 60, required: true }), label: c.text(`${at}.names[${n}].label`, name.label, { max: 60, required: true }) };
+      });
+      if (new Set(out.names.map((n) => n.label)).size !== out.names.length) c.fail(`${at}.names`, '중복된 화면 이름이 있습니다');
     }
     // 이 기능의 화면 사진. 쓰는 쪽에서는 파일 경로이고, 서버에 올릴 때 이미지 번호로 바뀐다.
     if (f.image !== undefined && f.image !== null) out.image = c.text(`${at}.image`, f.image, { max: 1000 });
     // 이 기능을 확인할 때 본 파일. 이전 스킬은 보내지 않으므로 없으면 그대로 둔다.
     if (f.files !== undefined && f.files !== null) out.files = readFiles(c, `${at}.files`, f.files);
-    if (code && out.files && !['group', 'name', 'description', 'screen', 'rules', 'image'].some((key) => out[key] !== undefined)) {
+    if (code && out.files && !['group', 'name', 'description', 'screen', 'rules', 'image', 'example', 'names'].some((key) => out[key] !== undefined)) {
       c.fail(at, '근거 파일만 바꿀 때는 files-push를 사용하세요');
     }
     return out;

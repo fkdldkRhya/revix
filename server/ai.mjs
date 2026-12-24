@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { specTexts } from '../skill/revix/scripts/schema.mjs';
 import { now } from './db.mjs';
 import { HttpError, requireText } from './store.mjs';
 
@@ -205,10 +206,10 @@ export function createAi({ db, dataDir, manage, helpers, options = {} }) {
           source: { projectId: c.projectId, changeId: c.id, title: c.title, project: c.project },
           material: { ref: `C${c.id}`, 종류: '변경 이력', 등록일: c.created_at.slice(0, 10), 프로젝트: c.project, 버전: c.version, 기능: `${c.grp} > ${c.feature}`, 제목: c.title, '변경 전': c.before_note, '변경 후': c.after_note, 내용: itemsOf(JSON.parse(c.items)) },
         })),
-        ...db.all(`SELECT f.id, f.code, f.project_id AS projectId, p.name AS project, f.grp, f.name, f.description, f.rules FROM features f JOIN projects p ON p.id = f.project_id
+        ...db.all(`SELECT f.id, f.code, f.project_id AS projectId, p.name AS project, f.grp, f.name, f.description, f.rules, f.guide FROM features f JOIN projects p ON p.id = f.project_id
           WHERE f.removed = 0 AND f.project_id NOT IN (SELECT project_id FROM ai_excluded)`).map((f) => ({
           source: { projectId: f.projectId, feature: f.code, title: f.name, project: f.project },
-          material: { ref: `F${f.id}`, 종류: '기능 명세서', 프로젝트: f.project, 기능: `${f.grp} > ${f.name}`, 설명: f.description, 규칙: JSON.parse(f.rules) },
+          material: { ref: `F${f.id}`, 종류: '기능 명세서', 프로젝트: f.project, 기능: `${f.grp} > ${f.name}`, 설명: f.description, 규칙: specTexts({ rules: JSON.parse(f.rules), ...JSON.parse(f.guide) }) },
         })),
       ].map((c) => ({ ...c, text: JSON.stringify(c.material) }));
       const wanted = pairs(question);

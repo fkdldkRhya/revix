@@ -12,7 +12,8 @@ const read = (path) => readFileSync(join(ROOT, path), 'utf8');
 const SKILL = read('skill/revix/SKILL.md');
 const FORMAT = read('skill/revix/references/submission.md');
 const FIRST = read('skill/revix/references/first-spec.md');
-const [submission, spec, links] = [...FORMAT.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+const EASY = read('skill/revix/references/easy-spec.md');
+const [submission, spec, easy, links] = [...FORMAT.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
 
 test('양식 예시가 검사를 통과한다', () => {
   const box = { x: 1, y: 1, w: 10, h: 10 };
@@ -24,13 +25,14 @@ test('양식 예시가 검사를 통과한다', () => {
     commits: [{ sha: `a1b2c3d${'0'.repeat(33)}`, author: '김개발', email: 'kim@example.com', date: '2026-12-22T10:00:00+09:00', subject: '저장 버튼 고정' }] };
   assert.deepEqual(validateSubmission(doc).errors, []);
   assert.deepEqual(validateSpecPatch(spec).errors, []);
+  assert.deepEqual(validateSpecPatch(easy).errors, []);
   assert.deepEqual(validateLinks(links.links.map((l) => ({ ...l, was: [] }))).errors, []);
 });
 
 test('안내문에 나온 명령과 참고 파일이 실제로 있다', () => {
   const help = spawnSync(process.execPath, [join(ROOT, 'skill/revix/scripts/revix.mjs')], { encoding: 'utf8' }).stdout;
   const known = new Set([...help.matchAll(/^ {2}([a-z][a-z-]*)/gm)].map((m) => m[1]).concat([...help.matchAll(/ \/ ([a-z-]+)/g)].map((m) => m[1])));
-  for (const [name, text] of [['SKILL.md', SKILL], ['submission.md', FORMAT], ['first-spec.md', FIRST], ['README.md', read('README.md')]]) {
+  for (const [name, text] of [['SKILL.md', SKILL], ['submission.md', FORMAT], ['first-spec.md', FIRST], ['easy-spec.md', EASY], ['README.md', read('README.md')]]) {
     for (const [, command] of text.matchAll(/(?:`revix|^revix|revix\.mjs) ([a-z][a-z-]*)/gm)) assert.ok(known.has(command) || command === 'start', `${name}: ${command} 명령이 없습니다`);
   }
   for (const [, file] of SKILL.matchAll(/`(references\/[\w-]+\.md)`/g)) assert.ok(existsSync(join(ROOT, 'skill/revix', file)), file);

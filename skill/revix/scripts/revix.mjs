@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { applyDefault, NOTICE, pickProject, sendInBackground, sessionStart, status, SYNC_OFF, toggle, undecided } from './auto.mjs';
 import { browserPath, installBrowser } from './browser.mjs';
 import { git, GENERATED, HOME, LINK_FILE, localOnly, nearest, numstat, pendingWork, registered, repoInfo, splitZ, Stop, syncCommits, syncRange } from './commits.mjs';
-import { commitDay, findJargon, isDay, matchDaily, SOURCES, SPEC_STATUS, KINDS, NO_SCREEN, NO_SHOT, validateDaily, validateLinks, validateSpecPatch, validateSubmission } from './schema.mjs';
+import { commitDay, exampleText, findJargon, isDay, matchDaily, namesText, ruleLines, SOURCES, SPEC_STATUS, KINDS, NO_SCREEN, NO_SHOT, splitRules, validateDaily, validateLinks, validateSpecPatch, validateSubmission } from './schema.mjs';
 
 const CONFIG = join(HOME, 'config.json');
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -429,6 +429,33 @@ async function loadDraft() {
 // 근거 파일을 보내면 이 저장소의 목록이 통째로 바뀌므로 승인할 때 보여야 한다.
 const basisLine = (f) => (f.files ? [`- 근거 파일 (이 목록으로 바뀜): ${f.files.join(', ') || '없음'}`] : []);
 
+// 예시가 틀리면 없는 것보다 더 헷갈린다. 승인할 때 값을 확인하게 한다.
+const exampleLines = ({ example: e }) => (!e ? ['- 예시: 없음'] : [`- 예시 (실제 화면에서 이렇게 되는지 확인해 주세요): ${e.input}에 따라 달라지는 ${e.output}`,
+  ...(e.choices.length ? [`  - 전체 값: ${e.choices.join(', ')}`] : []), ...e.cases.map((x) => `  - ${x.value} → ${x.result.join(', ') || '없음'}: ${x.note}`)]);
+const namesLine = ({ names }) => `- 화면에 적힌 이름: ${namesText(names) || '없음'}`;
+
+// 처음 보는 사람이 막힐 만한 곳. 등록을 막지는 않는다.
+const MANY_RULES = 6;
+function easyNotes(patch, features) {
+  const known = new Map(features.map((f) => [f.code, f]));
+  const after = patch.upsert.filter((f) => ['description', 'rules', 'example', 'names'].some((key) => f[key] !== undefined)).map((f) => {
+    const was = known.get(f.code);
+    return { ...was, ...f, ...(f.rules && splitRules(f.rules, was?.ruleNotes)) };
+  });
+  const changed = new Set([...patch.upsert.map((f) => f.code), ...patch.remove]);
+  const names = [...features.filter((f) => !changed.has(f.code)), ...after].flatMap((f) => (f.names ?? []).map((n) => ({ ...n, feature: f.name })));
+  return after.flatMap((f) => {
+    const kindOf = (rule) => f.ruleNotes?.find((n) => n.rule === rule)?.kind ?? 'core';
+    const core = (f.rules ?? []).filter((rule) => kindOf(rule) === 'core');
+    // 「미리보기」처럼 묶어 적은 것은 버튼 이름을 가리키는 말이라 괜찮다.
+    const text = [f.description, ...(f.rules ?? [])].join('\n').replace(/「[^」]*」/g, '');
+    const labels = new Map(names.filter((n) => n.label !== n.plain && !n.plain.includes(n.label) && text.includes(n.label)).map((n) => [n.label, n.plain]));
+    const other = (f.names ?? []).flatMap((n) => { const x = names.find((o) => o.label === n.label && o.plain !== n.plain); return x ? [`- ${f.name}: "${n.label}"을(를) "${n.plain}"(으)로 적었지만 ${x.feature}에서는 "${x.plain}"(으)로 적었습니다. 같은 말로 맞추세요`] : []; });
+    return [...(core.length > MANY_RULES ? [`- ${f.name}: 먼저 펼쳐 보이는 규칙이 ${core.length}개입니다. ${MANY_RULES}개 이하만 남기고 나머지는 kind로 묶으세요`] : []),
+      ...[...labels].map(([label, plain]) => `- ${f.name}: 화면 이름 "${label}"이(가) 본문에 그대로 있습니다. "${plain}"(으)로 바꾸세요`), ...other];
+  });
+}
+
 // 명세서는 언제나 같은 모양으로 보여준다. 이미 있는 기능은 바뀌는 칸만 전과 후를 나란히 적는다.
 function specLines(patch, features) {
   const known = new Map(features.map((f) => [f.code, f]));
@@ -436,7 +463,7 @@ function specLines(patch, features) {
   const fresh = patch.upsert.filter((f) => !f.code);
   for (const [group, list] of Map.groupBy(fresh, (f) => f.group)) {
     lines.push(`### ${group}`);
-    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 기능 설명: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...f.rules.map((rule, i) => `  ${i + 1}. ${rule}`), `- 화면 이미지: ${f.image || '없음'}`, ...basisLine(f), '');
+    for (const f of list) lines.push(`**${f.name}** (새 기능)`, `- 기능 설명: ${f.description}`, `- 화면 위치: ${f.screen}`, '- 규칙', ...ruleLines(splitRules(f.rules)).map((rule, i) => `  ${i + 1}. ${rule}`), ...exampleLines(f), namesLine(f), `- 화면 이미지: ${f.image || '없음'}`, ...basisLine(f), '');
   }
   for (const f of patch.upsert.filter((x) => x.code)) {
     const was = known.get(f.code);
@@ -446,12 +473,17 @@ function specLines(patch, features) {
     }
     if (f.image) lines.push(`- 화면 이미지: ${f.image}`);
     if (f.rules) {
-      lines.push(...(was?.rules ?? []).filter((r) => !f.rules.includes(r)).map((r) => `- 삭제된 규칙: ${r}`), ...f.rules.filter((r) => !was?.rules.includes(r)).map((r) => `- 추가된 규칙: ${r}`));
+      const [before, after] = [was ? ruleLines(was) : [], ruleLines(splitRules(f.rules, was?.ruleNotes))];
+      lines.push(...before.filter((r) => !after.includes(r)).map((r) => `- 삭제된 규칙: ${r}`), ...after.filter((r) => !before.includes(r)).map((r) => `- 추가된 규칙: ${r}`));
     }
+    if (f.example !== undefined && exampleText(f.example) !== exampleText(was?.example)) lines.push(...exampleLines(f));
+    if (f.names && namesText(f.names) !== namesText(was?.names)) lines.push(namesLine(f));
     lines.push(...basisLine(f), '');
   }
   for (const code of patch.remove) lines.push(`**${known.get(code)?.name ?? code}** (${code} 삭제)`, '');
-  const jargon = patch.upsert.flatMap((f) => { const words = findJargon([f.name, f.description, ...(f.rules ?? [])].filter(Boolean).join(' ')); return words.length ? [`- ${f.name ?? f.code}: ${words.join(', ')}`] : []; });
+  const jargon = patch.upsert.flatMap((f) => { const words = findJargon([f.name, f.description, ...(f.rules ? ruleLines(splitRules(f.rules)) : []), exampleText(f.example)].filter(Boolean).join(' ')); return words.length ? [`- ${f.name ?? f.code}: ${words.join(', ')}`] : []; });
+  const hard = easyNotes(patch, features);
+  if (hard.length) lines.push('### 확인: 처음 보는 사람이 읽기 어려운 곳 (등록은 가능합니다)', ...hard, '');
   if (jargon.length) lines.push('### 주의: 비개발자가 이해하기 어려운 표현 (쉬운 말로 바꿔 주세요)', ...jargon, '');
   return lines;
 }

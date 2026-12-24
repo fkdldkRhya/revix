@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { normalizeRemote, validateLinks, validateSpecPatch, validateSubmission } from '../skill/revix/scripts/schema.mjs';
+import { normalizeRemote, splitRules, validateLinks, validateSpecPatch, validateSubmission } from '../skill/revix/scripts/schema.mjs';
 import { hashPassword } from './auth.mjs';
 import { needsSetup, now } from './db.mjs';
 import { HttpError } from './error.mjs';
@@ -94,7 +94,14 @@ export function createStore(db) {
   const readFeature = (row) => ({
     code: row.code, group: row.grp, name: row.name, description: row.description,
     screen: row.screen, rules: JSON.parse(row.rules), image: row.image, removed: !!row.removed,
+    ruleNotes: [], example: null, names: [], ...JSON.parse(row.guide),
   });
+
+  // 규칙의 글은 rules에, 나머지는 guide에 나눠 담는다.
+  const plainRules = ({ rules, example, names }, was) => {
+    const split = splitRules(rules, was?.ruleNotes);
+    return [JSON.stringify(split.rules), JSON.stringify({ ruleNotes: split.ruleNotes, example: example ?? null, names: names ?? [] })];
+  };
 
   function knownImage(id) {
     if (id && !db.get('SELECT 1 FROM images WHERE id = ?', id)) throw new HttpError(422, '서버에 업로드되지 않은 이미지가 있습니다');
@@ -135,17 +142,18 @@ export function createStore(db) {
     for (const feature of patch.upsert) {
       if (!feature.code) {
         const code = `F-${String(next++).padStart(3, '0')}`;
-        db.run('INSERT INTO features (project_id, code, grp, name, description, screen, rules, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          projectId, code, feature.group, feature.name, feature.description, feature.screen, JSON.stringify(feature.rules), knownImage(feature.image ?? ''));
+        db.run('INSERT INTO features (project_id, code, grp, name, description, screen, rules, guide, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          projectId, code, feature.group, feature.name, feature.description, feature.screen, ...plainRules(feature), knownImage(feature.image ?? ''));
         if (feature.tempId) codes[feature.tempId] = code;
         saveFiles(projectId, remote, code, feature.files);
         continue;
       }
       const row = db.get('SELECT * FROM features WHERE project_id = ? AND code = ?', projectId, feature.code);
       if (!row) throw new HttpError(422, `명세서에 ${feature.code} 기능이 없습니다`);
-      const merged = { ...readFeature(row), ...feature };
-      db.run('UPDATE features SET grp = ?, name = ?, description = ?, screen = ?, rules = ?, image = ?, removed = 0 WHERE id = ?',
-        merged.group, merged.name, merged.description, merged.screen, JSON.stringify(merged.rules), knownImage(merged.image), row.id);
+      const was = readFeature(row);
+      const merged = { ...was, ...feature };
+      db.run('UPDATE features SET grp = ?, name = ?, description = ?, screen = ?, rules = ?, guide = ?, image = ?, removed = 0 WHERE id = ?',
+        merged.group, merged.name, merged.description, merged.screen, ...plainRules(merged, was), knownImage(merged.image), row.id);
       saveFiles(projectId, remote, feature.code, feature.files);
     }
     for (const code of patch.remove) {

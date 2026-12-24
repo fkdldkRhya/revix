@@ -8,7 +8,7 @@ import { reportPage, reportsPage } from './reports.js';
 import { openSideButton } from './side.js';
 import { statsPage } from './stats.js';
 import { kindTag } from './tree.js';
-import { defaultOf, go, hooks, KINDS, memberNames, prefs, projectOf, route, setPref, SOURCES, state, STATUS } from './state.js';
+import { defaultOf, go, hooks, KINDS, memberNames, prefs, projectOf, route, RULE_KINDS, setPref, SOURCES, state, STATUS } from './state.js';
 
 const el = h('main', { class: 'doc', tabindex: '-1' });
 export const docPane = el;
@@ -129,11 +129,51 @@ const ofProject = (projectId, filter = () => true) => state.history.changes.filt
 const featureName = (code) => state.history.features.find((f) => f.code === code)?.name ?? code;
 
 // 명세서는 어느 프로젝트든 같은 칸으로 보여준다.
-const featureBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '기능 설명'), h('dd', {}, f.description), h('dt', {}, '화면 위치'), h('dd', {}, f.screen || '미입력'),
+// 예시, 규칙 묶음, 화면 이름이 없는 명세서는 예전 모양 그대로 보여준다.
+const featureBody = (f) => (f.example || f.names?.length || f.ruleNotes?.length ? guideBody(f) : plainBody(f));
+const specShot = (f) => h('a', { class: 'spec-shot', href: `/api/images/${f.image}`, target: '_blank', rel: 'noopener', title: '새 창에서 크게 보기' },
+  h('img', { src: `/api/images/${f.image}`, alt: `${f.name} 화면`, loading: 'lazy' }));
+const plainBody = (f) => h('dl', { class: 'spec-form' }, h('dt', {}, '기능 설명'), h('dd', {}, f.description), h('dt', {}, '화면 위치'), h('dd', {}, f.screen || '미입력'),
   h('dt', {}, '규칙'), h('dd', {}, f.rules.length ? h('ol', {}, f.rules.map((r) => h('li', {}, r))) : '미입력'),
   // 사진이 없는 기능은 자리를 남기지 않는다.
-  f.image && [h('dt', {}, '화면 이미지'), h('dd', {}, h('a', { class: 'spec-shot', href: `/api/images/${f.image}`, target: '_blank', rel: 'noopener', title: '새 창에서 크게 보기' },
-    h('img', { src: `/api/images/${f.image}`, alt: `${f.name} 화면`, loading: 'lazy' })))]);
+  f.image && [h('dt', {}, '화면 이미지'), h('dd', {}, specShot(f))]);
+
+// 처음 보는 사람이 위에서부터 읽어 내려가게 짠다: 무엇인지, 예시, 핵심 규칙, 화면. 나머지는 접어 둔다.
+function guideBody(f) {
+  const noteOf = (rule) => f.ruleNotes.find((n) => n.rule === rule);
+  const rulesOf = (kind) => f.rules.filter((rule) => (noteOf(rule)?.kind ?? 'core') === kind);
+  const list = (rules) => h('ul', { class: 'rules' }, rules.map((rule) => h('li', {}, rule, noteOf(rule)?.example && h('small', {}, `예: ${noteOf(rule).example}`))));
+  const fold = (title, body) => h('details', {}, h('summary', {}, title), body);
+  const core = rulesOf('core');
+  return h('div', { class: 'guide-spec' }, h('p', { class: 'muted' }, f.screen), h('p', { class: 'lead' }, f.description),
+    f.example && exampleBox(f.example),
+    core.length > 0 && h('div', {}, h('h5', {}, RULE_KINDS.core), list(core)),
+    f.image && specShot(f),
+    h('div', { class: 'folds' }, Object.keys(RULE_KINDS).filter((kind) => kind !== 'core' && rulesOf(kind).length).map((kind) => fold(RULE_KINDS[kind], list(rulesOf(kind)))),
+      f.names.length > 0 && fold('화면에 적힌 이름 찾기', h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, '이 글에서 쓰는 말'), h('th', { scope: 'col' }, '화면에 적힌 이름'))),
+        h('tbody', {}, f.names.map((n) => h('tr', {}, h('td', {}, n.plain), h('td', {}, n.label))))))));
+}
+
+// 앞의 값을 누르면 결과가 어떻게 달라지는지 보여준다.
+function exampleBox(e) {
+  const result = h('div', { class: 'example-values' });
+  const note = h('p', {});
+  const buttons = e.cases.map((one) => h('button', { type: 'button', onclick: () => pick(one) }, one.value));
+  function pick(one) {
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(e.cases[i] === one)));
+    const all = e.choices.length ? e.choices : one.result;
+    result.replaceChildren(...(all.length ? all.map((v) => (one.result.includes(v) ? h('span', {}, v) : h('s', {}, v))) : [h('span', { class: 'muted' }, '없음')]));
+    note.textContent = one.note;
+  }
+  pick(e.cases[0]);
+  return h('div', { class: 'example' }, h('h5', {}, '예시로 보기'), h('p', { class: 'muted no-print' }, `${e.input}에서 값을 눌러 보세요.`),
+    h('div', { class: 'example-cols' }, h('div', { role: 'group', 'aria-label': e.input }, h('strong', {}, e.input), h('div', { class: 'example-values' }, buttons)),
+      h('div', { 'aria-live': 'polite' }, h('strong', {}, e.output), result)), h('div', { 'aria-live': 'polite' }, note));
+}
+// 접어 둔 규칙도 종이에는 나와야 한다.
+let unfolded = [];
+addEventListener('beforeprint', () => { unfolded = [...document.querySelectorAll('.guide-spec details:not([open])')]; unfolded.forEach((d) => { d.open = true; }); });
+addEventListener('afterprint', () => { unfolded.forEach((d) => { d.open = false; }); unfolded = []; });
 
 function specDoc(spec) {
   if (!spec.rev) return h('div', { class: 'empty' }, h('h2', {}, '등록된 기능 명세서가 없습니다'), h('p', {}, '프로젝트 폴더의 Claude Code에서 /revix를 실행하면 기능 명세서 초안을 생성해 등록합니다.'));

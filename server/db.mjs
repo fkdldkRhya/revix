@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS features (
   screen TEXT NOT NULL DEFAULT '',
   rules TEXT NOT NULL DEFAULT '[]',
   image TEXT NOT NULL DEFAULT '',
+  guide TEXT NOT NULL DEFAULT '{}',
   removed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (project_id, code)
 );
@@ -293,6 +294,10 @@ export function openDb(dataDir) {
     db.exec(`ALTER TABLE features ADD COLUMN image TEXT NOT NULL DEFAULT '';
       UPDATE features SET image = COALESCE((SELECT c.after_image FROM changes c
         WHERE c.feature_id = features.id AND c.after_image != '' AND c.kind != 'remove' ORDER BY c.id DESC LIMIT 1), '')`);
+  }
+  // 규칙의 묶음, 예시, 화면 이름처럼 명세서를 쉽게 읽게 하는 것들. 이전 명세서에는 없다.
+  if (db.prepare("SELECT 1 FROM pragma_table_info('features')").get() && !db.prepare("SELECT 1 FROM pragma_table_info('features') WHERE name = 'guide'").get()) {
+    db.exec("ALTER TABLE features ADD COLUMN guide TEXT NOT NULL DEFAULT '{}'");
   }
   if (db.prepare("SELECT 1 FROM pragma_table_info('images')").get() && !db.prepare("SELECT 1 FROM pragma_table_info('images') WHERE name = 'seen_at'").get()) {
     db.exec("ALTER TABLE images ADD COLUMN seen_at TEXT NOT NULL DEFAULT ''");

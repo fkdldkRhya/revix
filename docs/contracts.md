@@ -36,7 +36,9 @@
 | `GET /api/projects/:id/unsummarized?remote=&from=&to=` | | `{backlogDone, commits: [{shas, date, subject, mine}], summarized: [번호]}`. 두 곳 모두에 없는 번호는 서버가 모르는 커밋이다 |
 | `POST /api/projects/:id/summaries` | `{remote, daily, backlog: "done" \| "skipped" \| null}` | `{added}` |
 
-`submissions`의 `daily`, `spec.upsert[].files`, `repo.commits[].email`은 0.7.0에 생겼고 없어도 받는다.
+`submissions`의 `daily`, `spec.upsert[].files`, `repo.commits[].email`은 0.7.0에 생겼고 없어도 받는다. `spec.upsert[]`의 `example`, `names`와 객체로 쓴 규칙 `{text, kind, example}`은 0.8.0에 생겼다.
+
+기능을 읽을 때 `rules`는 언제나 글자의 배열이다. 묶음과 예는 `ruleNotes: [{rule, kind, example?}]`에 규칙의 글로 이어져 있다. 0.8.0 전에 등록한 판에는 `ruleNotes`, `example`, `names`가 없을 수 있다. 이전 스킬이 `rules`를 글자로만 보내면 글이 같은 규칙의 묶음과 예는 남고 글이 바뀐 규칙의 것은 사라진다.
 
 ### 통계
 

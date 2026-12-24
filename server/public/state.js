@@ -1,5 +1,7 @@
 export const KINDS = { new: '신규', change: '변경', fix: '수정', remove: '삭제' };
 export const STATUS = { match: '명세 일치', updated: '명세 반영', mismatch: '명세 불일치' };
+// 명세서의 규칙을 묶는 이름. 스킬의 schema.mjs와 같다.
+export const RULE_KINDS = { core: '이렇게 동작한다', block: '저장이 막히거나 경고가 나올 때', use: '화면에서 할 수 있는 일', access: '권한과 변경 이력' };
 // 명세서와 다른 점을 어떻게 처리했는지
 export const REVIEWS = { open: '확인 필요', spec: '명세서 수정', code: '코드 수정', accept: '현재 상태 유지' };
 export const SOURCES = { developer: '개발자 답변', commit: '커밋 메시지', spec: '기능 명세서', request: '요청 문서' };

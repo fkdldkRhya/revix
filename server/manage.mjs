@@ -1,4 +1,4 @@
-import { KINDS, SPEC_STATUS } from '../skill/revix/scripts/schema.mjs';
+import { exampleText, KINDS, namesText, ruleLines, SPEC_STATUS, specTexts } from '../skill/revix/scripts/schema.mjs';
 import { now } from './db.mjs';
 import { HttpError, optionalText, requireText } from './store.mjs';
 import { buildXlsx } from './xlsx.mjs';
@@ -167,10 +167,10 @@ export function createManage(db, { project, writableProject, isMember, log, setM
         changes.push({ ...c, archived: !!archived, excerpt: excerpt.slice(0, 200) });
         if (changes.length > 100) break;
       }
-      const features = db.all(`SELECT f.code, f.grp AS "group", f.name, f.description, f.rules, f.screen, f.project_id AS projectId, p.name AS project
+      const features = db.all(`SELECT f.code, f.grp AS "group", f.name, f.description, f.rules, f.guide, f.screen, f.project_id AS projectId, p.name AS project
         FROM features f JOIN projects p ON p.id = f.project_id WHERE f.removed = 0 ORDER BY p.name, f.code`)
-        .filter((f) => all([f.group, f.name, f.description, f.screen, f.project, ...JSON.parse(f.rules)].join(' '))).slice(0, 50)
-        .map(({ rules, ...f }) => f);
+        .filter((f) => all([f.group, f.name, f.description, f.screen, f.project, ...specTexts({ rules: JSON.parse(f.rules), ...JSON.parse(f.guide) })].join(' '))).slice(0, 50)
+        .map(({ rules, guide, ...f }) => f);
       return { changes: changes.slice(0, 100), more: changes.length > 100, features };
     },
 
@@ -193,11 +193,16 @@ export function createManage(db, { project, writableProject, isMember, log, setM
         const was = old.get(code);
         if (!was) continue;
         const fields = Object.entries(FIELDS).filter(([key]) => was[key] !== f[key]).map(([key, label]) => ({ label, before: was[key], after: f[key] }));
-        const rulesAdded = f.rules.filter((r) => !was.rules.includes(r));
-        const rulesRemoved = was.rules.filter((r) => !f.rules.includes(r));
+        for (const [label, text] of [['예시', (x) => exampleText(x.example)], ['화면에 적힌 이름', (x) => namesText(x.names)]]) {
+          if (text(was) !== text(f)) fields.push({ label, before: text(was), after: text(f) });
+        }
+        const [before, after] = [ruleLines(was), ruleLines(f)];
+        const rulesAdded = after.filter((r) => !before.includes(r));
+        const rulesRemoved = before.filter((r) => !after.includes(r));
         if (fields.length || rulesAdded.length || rulesRemoved.length) changed.push({ code, name: f.name, group: f.group, fields, rulesAdded, rulesRemoved });
       }
-      return { from, to, added: [...next.values()].filter((f) => !old.has(f.code)), removed: [...old.values()].filter((f) => !next.has(f.code)), changed };
+      const whole = (f) => ({ ...f, rules: specTexts(f) });
+      return { from, to, added: [...next.values()].filter((f) => !old.has(f.code)).map(whole), removed: [...old.values()].filter((f) => !next.has(f.code)).map(whole), changed };
     },
 
     /* ---------- 보고서 ---------- */

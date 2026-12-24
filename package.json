@@ -1,6 +1,6 @@
 {
   "name": "revix",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "사내 형상관리: 기능 명세서와 변경 이력을 화면 전/후 비교 문서로 모으는 수집 서버와 Claude 스킬",
